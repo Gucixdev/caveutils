@@ -1,0 +1,100 @@
+#!/bin/sh
+# rm tests. Everything it creates and deletes lives in one new directory under /tmp.
+#   make rm && sh tests/rm
+cd "$(dirname "$0")/.." || exit 1
+RM=${BIN:-$PWD/bin}/rm
+[ -x "$RM" ] || { echo "tests/rm: build first (make rm)" >&2; exit 2; }
+
+T=$(mktemp -d /tmp/caverm.XXXXXX) || exit 1
+trap 'chmod -R u+rwX "$T" 2>/dev/null; /usr/bin/rm -rf -- "$T"' EXIT INT TERM
+cd "$T" || exit 1
+
+pass=0 fail=0
+check() { # NAME COMMAND...
+	n=$1; shift
+	if "$@"; then pass=$((pass + 1)); return 0; fi
+	fail=$((fail + 1)); printf 'FAIL  %s\n' "$n"
+	[ -s "$T/err" ] && tr '\r' '\n' < "$T/err" | grep -m3 . | cut -c1-200
+	return 1
+}
+own() { CAVE_RM_PROGRESS=1 "$RM" "$@" 2>err; }
+tree_at() { mkdir -p "$1/a/b/c" "$1/d" && echo x > "$1/a/f" && echo y > "$1/a/b/c/g" && : > "$1/d/with space" && : > "$1/.hidden"; }
+
+# the bar path
+tree_at t1; own -rf t1; rc=$?
+check "tree: exit 0" [ $rc = 0 ]
+check "tree: gone" [ ! -e t1 ]
+check "tree: summary counts all 9 entries" grep -q 'removed 9 of 9' err
+check "tree: bar drawn" grep -q '%' err
+
+tree_at t2; own -r t2; rc=$?
+check "-r without -f, nothing protected: exit 0" [ $rc = 0 ]
+check "-r without -f, nothing protected: gone" [ ! -e t2 ]
+check "-r without -f: bar path taken" grep -q 'removed 9 of 9' err
+
+mkdir keep && echo precious > keep/file
+mkdir t3 && ln -s "$T/keep" t3/to_dir && ln -s "$T/keep/file" t3/to_file && ln -s nowhere t3/dangling
+own -rf t3
+check "links inside the tree: tree gone" [ ! -e t3 ]
+check "links inside the tree: targets untouched" [ "$(cat keep/file)" = precious ]
+
+ln -s keep l1; own -rf l1
+check "link operand: link gone" [ ! -L l1 ]
+check "link operand: target untouched" [ -f keep/file ]
+
+ln -s keep l2; own -rf l2/; /usr/bin/rm -rf keep_ref; mkdir keep_ref && echo precious > keep_ref/file; ln -s keep_ref l3; /usr/bin/rm -rf l3/ 2>/dev/null
+check "link/ operand behaves as GNU rm" [ "$(ls keep 2>/dev/null)" = "$(ls keep_ref 2>/dev/null)" ]
+
+own -rf no-such-thing; rc=$?
+check "-rf missing: exit 0" [ $rc = 0 ]
+own -r no-such-thing; rc=$?
+check "-r missing: exit 1" [ $rc = 1 ]
+check "-r missing: says so" grep -q 'no-such-thing' err
+
+mkdir -- -dash && : > -dash/x; own -rf -- -dash
+check "-- and a dash name" [ ! -e ./-dash ]
+tree_at t4; own t4 -rf
+check "options after the operand" [ ! -e t4 ]
+
+tree_at dot
+( cd dot && CAVE_RM_PROGRESS=1 "$RM" -rf . 2>/dev/null ); rc=$?
+check "'.' is refused" [ $rc != 0 ]
+check "'.' left alone" [ -f dot/a/f ]
+( cd dot/a && CAVE_RM_PROGRESS=1 "$RM" -rf .. 2>/dev/null ); rc=$?
+check "'..' is refused" [ $rc != 0 ]
+check "'..' left alone" [ -f dot/a/b/c/g ]
+
+if [ "$(id -u)" != 0 ]; then
+	mkdir -p t5/locked t5/free && : > t5/locked/x && : > t5/free/y && chmod 555 t5/locked
+	own -rf t5; rc=$?
+	check "undeletable file: exit 1" [ $rc = 1 ]
+	check "undeletable file: stays" [ -f t5/locked/x ]
+	check "undeletable file: the rest is gone" [ ! -e t5/free ]
+	check "undeletable file: names it" grep -q "t5/locked/x" err
+	check "undeletable file: no extra line for its parents" [ "$(grep -c 'cannot remove' err)" = 1 ]
+	mkdir -p t6/noread && chmod 000 t6/noread; own -rf t6; rc=$?
+	check "empty unreadable directory goes" [ $rc = 0 ] && check "and the tree with it" [ ! -e t6 ]
+fi
+
+mkdir t7 && : > "t7/$(printf 'a\033[2Jb')" && chmod 555 t7; own -rf t7; chmod 755 t7
+if [ "$(id -u)" != 0 ]; then check "escape codes in a name are not printed" grep -q 'a?\[2Jb' err; fi
+
+( d=deep; i=0; while [ $i -lt 1500 ]; do d=$d/d; i=$((i + 1)); done; mkdir -p "$d" )
+# shellcheck disable=SC3045 # only the soft limit: rm raises it back to the hard one. dash and bash both take -S
+( ulimit -S -n 256; CAVE_RM_PROGRESS=1 "$RM" -rf deep 2>err ); rc=$?
+check "1500 levels deep with 256 descriptors allowed" [ $rc = 0 ]
+check "deep: gone" [ ! -e deep ]
+
+# anything else is GNU rm
+tree_at p1; "$RM" -rf p1 2>err
+check "no terminal: gone" [ ! -e p1 ]
+check "no terminal: silent, like rm" [ ! -s err ]
+: > p2; out=$(CAVE_RM_PROGRESS=1 "$RM" -v p2 2>&1)
+check "-v goes to GNU rm" [ "$out" = "removed 'p2'" ]
+mkdir p3; "$RM" p3 2>err; rc=$?
+check "directory without -r: refused" [ $rc = 1 ]
+# shellcheck disable=SC2016 # $1 belongs to the inner sh
+check "version comes from GNU rm" sh -c '"$1" --version | grep -q coreutils' sh "$RM"
+
+echo "tests/rm: $pass passed, $fail failed"
+[ $fail = 0 ]

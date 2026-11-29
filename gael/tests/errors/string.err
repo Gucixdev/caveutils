@@ -1,0 +1,1 @@
+tests/errors/string.gael:1:10: error: string not closed; end it with a " (a string may run over lines, so a missing quote swallows what follows)

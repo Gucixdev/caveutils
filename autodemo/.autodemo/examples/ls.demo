@@ -1,0 +1,18 @@
+# demo of ls in a private HOME
+Size 80x16
+Theme dark
+Title "ls"
+Setup printf "PS1='\\$ '\n" > $HOME/.bashrc
+Setup mkdir -p $HOME/proj/src && touch $HOME/proj/README.md $HOME/proj/Makefile $HOME/proj/src/main.c
+Cd /tmp
+Run bash -i
+Caption "Colorful listing, one command" bottom
+Sleep 500ms
+Send "cd ~/proj && ls --color=always -laog" 45
+SendKey Enter
+Sleep 1s
+Caption "Now recurse" bottom
+Send "ls --color=always -R" 45
+SendKey Enter
+Sleep 1500ms
+Loop

@@ -1,0 +1,1 @@
+tests/errors/substr.gael:3:15: runtime error: substr 3 9 does not fit a string of 4 bytes; it takes 0 <= from <= to <= 4

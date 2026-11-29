@@ -1,0 +1,302 @@
+#!/usr/bin/env bash
+# test - build gael with every compiler here (C89, pedantic, warnings as errors), once more with the plain switch the
+# VM uses without gcc or clang (GAEL_SWITCH), and once with AddressSanitizer and UndefinedBehaviorSanitizer, then run
+# each build against:
+#   examples/NAME.gael      stdout must equal examples/NAME.out, exit 0; NAME.in is its stdin, NAME.args its arguments
+#   tests/errors/NAME.gael  every line of NAME.err must appear on stderr, exit 1; stdout must equal NAME.out if there is one
+#   tests/warnings/NAME.gael  it runs (exit 0) and stdout equals NAME.out; its warnings are exactly the lines of NAME.err
+#   tests/test-runner/NAME.gael  gael test on it prints NAME.out (exit 1 when that has a FAIL line); NAME.err on stderr
+#   gems/NAME.gael          each gem that comes with gael has tests of its own, and gael test on its file passes them all
+#   tests/gpu/NAME.gael     gael -g prints NAME.wgsl, the WGSL of its gpu-each, and it prints NAME.out; with GAEL_WGPU
+#                           set to a libwgpu_native.so it also runs on that GPU (GAEL_GPU=1), as does examples/gpu.gael,
+#                           and prints the same, and tests/errors/gpu-fault*.gael stop with the same error there;
+#   tests/draw/NAME.gael    with GAEL_WGPU set: drawing on a canvas on the GPU prints NAME.out
+#                           tests/gpu/abi.c checks src/wgpu89.h against tests/gpu/webgpu.h
+#   tests/window/NAME.gael  with GAEL_WGPU set and weston installed: windows on a headless weston of the test's own
+#                           (never the desktop's) print NAME.out, or stop with the lines of NAME.err (exit 1)
+#   (for these, NAME.env holds VAR=value words for its environment, like a smaller heap)
+#   tests/cli               lines EXIT|ARGS|TEXT: gael ARGS stops with exit status EXIT and TEXT is on stderr
+#   tests/repl.in           the REPL's stdout must equal tests/repl.out, every line of tests/repl.err on stderr, and
+#                           what it saved to repldump.gael (its header lines aside, the time of each form as TIME)
+#                           must equal tests/repl.dump; then
+#                           the REPL with a main.gael, and with a gem from gael's folder turned on and off
+#   README.md, docs/{tour,language,internals}.md             every "$ ./gael ARGS" example prints exactly the lines shown under it
+#   docs/REFERENCE.md       its index has every built-in name gael -n lists
+#   docs/MODELS.md          the cheat sheet for models has every built-in name too, and stays under 16 KB
+# Every run has GAEL_CHECK=1: freed memory is overwritten, so a stale read shows, and a program that ends normally
+# must have freed every string, vec and map it made.
+# Exit 0 when everything passed. Build outputs go to a temp folder; the checkout is not touched.
+set -u
+cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
+export GAEL_CHECK=1
+
+out=$(mktemp -d "${TMPDIR:-/tmp}/gael-test.XXXXXX") || exit 1
+wl_pid=
+trap '[ -n "$wl_pid" ] && kill "$wl_pid" 2> /dev/null; rm -rf -- "$out"' EXIT
+export GAEL_HOME="$out/home" # gael's own folder: never the real ~/.gael
+ln -s "$PWD/gems" "$out/gems" # the gems that come with gael sit next to each build, as next to an installed gael
+ln -s "$PWD/docs" "$out/docs" # and its docs, for gael doc
+flags=(-std=c89 -pedantic -Wall -Wextra -Werror)
+builds=()
+pass=0 fail=0
+
+for cc in gcc clang; do
+	command -v "$cc" > /dev/null || continue
+	if "$cc" "${flags[@]}" -O2 -o "$out/gael-$cc" src/main.c -lm -ldl 2> "$out/$cc.log"; then
+		builds+=("$out/gael-$cc")
+	else
+		echo "FAIL build with $cc:"; sed 's/^/  /' "$out/$cc.log"; fail=$((fail + 1))
+	fi
+done
+if command -v gcc > /dev/null; then # the plain switch the VM falls back to with other compilers
+	if gcc "${flags[@]}" -O2 -DGAEL_SWITCH -o "$out/gael-switch" src/main.c -lm -ldl 2> "$out/switch.log"; then
+		builds+=("$out/gael-switch")
+	else
+		echo "FAIL build with -DGAEL_SWITCH:"; sed 's/^/  /' "$out/switch.log"; fail=$((fail + 1))
+	fi
+fi
+sanitized=0
+for cc in gcc clang; do # the first compiler whose sanitizer runtime is installed
+	command -v "$cc" > /dev/null || continue
+	if "$cc" "${flags[@]}" -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all \
+		-o "$out/gael-asan" src/main.c -lm -ldl 2> "$out/asan.log"; then
+		builds+=("$out/gael-asan")
+		sanitized=1
+		break
+	fi
+done
+[ "$sanitized" = 1 ] || echo "skipped: no compiler here has its sanitizer runtime installed (libasan, libubsan)"
+
+wl_run= # the window tests get a compositor of their own: headless, never asleep, gone at the end
+if [ -n "${GAEL_WGPU:-}" ] && command -v weston > /dev/null; then
+	wl_run="$out/run"
+	mkdir -m 700 "$wl_run"
+	XDG_RUNTIME_DIR="$wl_run" weston --backend=headless --socket=gael-test --idle-time=0 --width=320 --height=240 \
+		> "$out/weston.log" 2>&1 < /dev/null &
+	wl_pid=$!
+	for ((k = 0; k < 100; k++)); do [ -S "$wl_run/gael-test" ] && break; sleep 0.1; done
+	[ -S "$wl_run/gael-test" ] || { echo "skipped: windows (weston did not start: $(tail -1 "$out/weston.log"))"; wl_run=; }
+fi
+
+check() {	# check NAME OK: count a result, say what failed
+	if [ "$2" = 1 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL $1"; fi
+}
+
+# README examples: a fenced line "$ ./gael ARGS" and the lines under it are a command and its whole output
+readme=$(awk -v dir="$out" '
+	/^```/ { if (n) close(file); n = 0; next }
+	/^\$ \.\/gael ./ { k++; n = 1; file = dir "/readme-" k; print substr($0, 10) > (file ".args"); printf "" > file; next }
+	n { print > file }
+	END { print k + 0 }' README.md docs/tour.md docs/language.md docs/internals.md)
+
+for bin in "${builds[@]}"; do
+	b=${bin##*/}
+	for f in examples/*.gael; do
+		ok=1
+		input=/dev/null
+		[ -f "${f%.gael}.in" ] && input=${f%.gael}.in
+		args=() envs=()
+		[ -f "${f%.gael}.args" ] && read -r -a args < "${f%.gael}.args"
+		[ -f "${f%.gael}.env" ] && read -r -a envs < "${f%.gael}.env"
+		env TMPDIR="$out" "${envs[@]}" "$bin" "$f" "${args[@]}" < "$input" > "$out/stdout" 2> "$out/stderr" || ok=0
+		cmp -s "$out/stdout" "${f%.gael}.out" || ok=0
+		[ -s "$out/stderr" ] && ok=0
+		check "$b $f" "$ok"
+		[ "$ok" = 1 ] || { diff "${f%.gael}.out" "$out/stdout" | head -5; head -5 "$out/stderr"; }
+	done
+	for f in tests/errors/*.gael; do
+		ok=1 envs=()
+		[ -f "${f%.gael}.env" ] && read -r -a envs < "${f%.gael}.env"
+		env "${envs[@]}" "$bin" "$f" > "$out/stdout" 2> "$out/stderr"
+		[ $? = 1 ] || ok=0
+		[ -f "${f%.gael}.out" ] && ! cmp -s "$out/stdout" "${f%.gael}.out" && { ok=0; echo "  stdout differs"; }
+		while IFS= read -r line; do
+			grep -qxF -- "$line" "$out/stderr" || { ok=0; echo "  missing: $line"; }
+		done < "${f%.gael}.err"
+		grep -q 'Sanitizer\|runtime error: .*\.c:' "$out/stderr" && ok=0
+		check "$b $f" "$ok"
+	done
+	for f in tests/test-runner/*.gael; do
+		ok=1 want=0
+		grep -q '^FAIL ' "${f%.gael}.out" && want=1
+		"$bin" test "$f" > "$out/stdout" 2> "$out/stderr"
+		[ $? = "$want" ] || ok=0
+		cmp -s "$out/stdout" "${f%.gael}.out" || { ok=0; diff "${f%.gael}.out" "$out/stdout" | head -5; }
+		while IFS= read -r line; do
+			grep -qxF -- "$line" "$out/stderr" || { ok=0; echo "  missing: $line"; }
+		done < "${f%.gael}.err"
+		grep -q 'Sanitizer' "$out/stderr" && ok=0
+		check "$b $f" "$ok"
+	done
+	for f in gems/*.gael gems/*/*.gael; do
+		[ -f "$f" ] || continue
+		ok=1
+		"$bin" test "$f" > "$out/stdout" 2> "$out/stderr" || ok=0
+		grep -q '^[1-9][0-9]* passed, 0 failed$' "$out/stdout" || { ok=0; grep -v '^ok ' "$out/stdout" | head -5; }
+		[ -s "$out/stderr" ] && { ok=0; head -5 "$out/stderr"; }
+		check "$b gael test $f" "$ok"
+	done
+	for f in tests/gpu/*.gael; do
+		ok=1
+		"$bin" -g "$f" > "$out/stdout" 2> "$out/stderr" || ok=0
+		cmp -s "$out/stdout" "${f%.gael}.wgsl" || { ok=0; diff "${f%.gael}.wgsl" "$out/stdout" | head -5; }
+		GAEL_GPU=0 "$bin" "$f" > "$out/stdout" 2>> "$out/stderr" || ok=0
+		cmp -s "$out/stdout" "${f%.gael}.out" || { ok=0; diff "${f%.gael}.out" "$out/stdout" | head -5; }
+		[ -s "$out/stderr" ] && { ok=0; head -3 "$out/stderr"; }
+		check "$b gael -g $f" "$ok"
+	done
+	if [ -n "${GAEL_WGPU:-}" ]; then # the same kernels on a GPU, through wgpu-native
+		# the GPU's driver (lavapipe's threads) does not free everything at the end; gael's own memory is GAEL_CHECK's
+		gpu_env=(env ASAN_OPTIONS=detect_leaks=0)
+		for f in tests/gpu/*.gael examples/gpu.gael; do
+			ok=1
+			GAEL_GPU=1 "${gpu_env[@]}" "$bin" "$f" > "$out/stdout" 2> "$out/stderr" || ok=0
+			cmp -s "$out/stdout" "${f%.gael}.out" || { ok=0; diff "${f%.gael}.out" "$out/stdout" | head -5; }
+			[ -s "$out/stderr" ] && { ok=0; head -3 "$out/stderr"; }
+			check "$b on the GPU: $f" "$ok"
+		done
+		for f in tests/draw/*.gael; do # drawing: pixels in the middle of shapes, and a PNG
+			ok=1
+			env TMPDIR="$out" "${gpu_env[@]}" "$bin" "$f" > "$out/stdout" 2> "$out/stderr" || ok=0
+			cmp -s "$out/stdout" "${f%.gael}.out" || { ok=0; diff "${f%.gael}.out" "$out/stdout" | head -5; }
+			[ -s "$out/stderr" ] && { ok=0; head -3 "$out/stderr"; }
+			check "$b drawing: $f" "$ok"
+		done
+		for f in tests/errors/gpu-fault*.gael; do # a run that fails on the GPU stops as on the VM
+			ok=1
+			GAEL_GPU=1 "${gpu_env[@]}" "$bin" "$f" > "$out/stdout" 2> "$out/stderr"
+			[ $? = 1 ] || ok=0
+			[ -s "$out/stdout" ] && { ok=0; echo "  stdout: $(head -1 "$out/stdout")"; }
+			while IFS= read -r line; do
+				grep -qxF -- "$line" "$out/stderr" || { ok=0; echo "  missing: $line"; }
+			done < "${f%.gael}.err"
+			check "$b on the GPU: $f" "$ok"
+		done
+		for f in tests/window/*.gael; do # a window on the compositor above: frames, its keys and mouse, misuse
+			[ -n "$wl_run" ] || break
+			ok=1
+			envs=()
+			[ -f "${f%.gael}.env" ] && read -r -a envs < "${f%.gael}.env"
+			env XDG_RUNTIME_DIR="$wl_run" WAYLAND_DISPLAY=gael-test "${gpu_env[@]}" "${envs[@]}" timeout 60 "$bin" "$f" \
+				> "$out/stdout" 2> "$out/stderr"
+			code=$?
+			if [ -f "${f%.gael}.err" ]; then
+				[ "$code" = 1 ] || { ok=0; echo "  exit $code"; }
+				while IFS= read -r line; do
+					grep -qxF -- "$line" "$out/stderr" || { ok=0; echo "  missing: $line"; }
+				done < "${f%.gael}.err"
+			else
+				[ "$code" = 0 ] || { ok=0; echo "  exit $code"; }
+				[ -s "$out/stderr" ] && { ok=0; head -3 "$out/stderr"; }
+			fi
+			[ -f "${f%.gael}.out" ] && ! cmp -s "$out/stdout" "${f%.gael}.out" && { ok=0; diff "${f%.gael}.out" "$out/stdout" | head -5; }
+			check "$b window: $f" "$ok"
+		done
+	fi
+	for f in tests/warnings/*.gael; do
+		ok=1
+		"$bin" "$f" > "$out/stdout" 2> "$out/stderr" || ok=0
+		cmp -s "$out/stdout" "${f%.gael}.out" || { ok=0; echo "  stdout differs"; }
+		grep ': warning: ' "$out/stderr" | sort > "$out/warnings"
+		sort "${f%.gael}.err" | cmp -s - "$out/warnings" || { ok=0; diff <(sort "${f%.gael}.err") "$out/warnings" | head -5; }
+		grep -q ': error: \|Sanitizer\|runtime error' "$out/stderr" && ok=0
+		check "$b $f" "$ok"
+	done
+	while IFS='|' read -r want_st cli_args want_text; do # tests/cli: EXIT|ARGS|text that must be on stderr
+		case "$want_st" in '#'* | '') continue ;; esac
+		ok=1
+		"$bin" $cli_args > "$out/stdout" 2> "$out/stderr" < /dev/null
+		[ $? = "$want_st" ] || ok=0
+		grep -qF -- "$want_text" "$out/stderr" || { ok=0; echo "  missing: $want_text"; }
+		check "$b gael $cli_args" "$ok"
+	done < tests/cli
+	ok=1
+	GAEL_HOME="$out/home-$b" "$bin" < tests/repl.in > "$out/stdout" 2> "$out/stderr" || ok=0
+	cmp -s "$out/stdout" tests/repl.out || { ok=0; diff tests/repl.out "$out/stdout" | head -5; }
+	sed -e '/^; REPL session, /d' -e 's/^;; [0-9][0-9-]* [0-9][0-9:]*/;; TIME/' "$out/home-$b/repldump.gael" |
+		cmp -s - tests/repl.dump || { ok=0; echo "  repldump.gael differs"; }
+	while IFS= read -r line; do
+		grep -qxF -- "$line" "$out/stderr" || { ok=0; echo "  missing: $line"; }
+	done < tests/repl.err
+	grep -q 'Sanitizer' "$out/stderr" && ok=0
+	check "$b repl" "$ok"
+	mkdir -p "$out/home-main-$b" # the REPL runs main.gael from gael's folder first
+	printf '(def greeting (format "hi %%s" "there"))\n' > "$out/home-main-$b/main.gael"
+	ok=1
+	printf 'greeting\n' | GAEL_HOME="$out/home-main-$b" "$bin" > "$out/stdout" 2>&1 || ok=0
+	[ "$(cat "$out/stdout")" = '=> hi there : string' ] || { ok=0; head -3 "$out/stdout"; }
+	check "$b repl with main.gael" "$ok"
+	mkdir -p "$out/home-gems-$b/gems" # a gem from gael's folder, turned on and off while the REPL runs
+	cp tests/test-runner/gems/ecs-flat.gael "$out/home-gems-$b/gems/"
+	ok=1
+	printf '(enable ecs-flat)\n(ecs-name (ecs-spawn "x"))\n(disable ecs-flat)\n(ecs-name 0)\n(enable ecs-flat)\n(ecs-name 0)\n' |
+		GAEL_HOME="$out/home-gems-$b" "$bin" > "$out/stdout" 2> "$out/stderr" || ok=0
+	[ "$(cat "$out/stdout")" = $'=> x : string\n=> x : string' ] || { ok=0; head -3 "$out/stdout"; }
+	grep -q 'ecs-name is in gem ecs-flat, which is off' "$out/stderr" || { ok=0; head -3 "$out/stderr"; }
+	check "$b repl with gems" "$ok"
+	for ((k = 1; k <= readme; k++)); do
+		read -r -a args < "$out/readme-$k.args"
+		"$bin" "${args[@]}" > "$out/stdout" 2>&1
+		ok=1
+		cmp -s "$out/stdout" "$out/readme-$k" || { ok=0; diff "$out/readme-$k" "$out/stdout" | head -5; }
+		check "$b README: gael ${args[*]}" "$ok"
+	done
+done
+
+[ -n "${GAEL_WGPU:-}" ] || echo "skipped: gpu-each and drawing on a GPU (set GAEL_WGPU to a libwgpu_native.so to run them)"
+[ -n "${GAEL_WGPU:-}" ] && ! command -v weston > /dev/null && echo "skipped: windows (they run on a headless weston; install weston)"
+if command -v cc > /dev/null; then # the C89 mirror of WebGPU's structs, against the header it was written from
+	ok=1
+	if cc -std=c11 -o "$out/abi" tests/gpu/abi.c 2> "$out/abi.log"; then
+		"$out/abi" > "$out/abi.out" || { ok=0; head -5 "$out/abi.out"; }
+	else
+		ok=0
+		head -5 "$out/abi.log"
+	fi
+	check "src/wgpu89.h matches tests/gpu/webgpu.h" "$ok"
+fi
+
+if [ "${#builds[@]}" -gt 0 ]; then # docs/REFERENCE.md: every built-in name (gael -n) has its line in the index
+	ok=1
+	index=$(awk '/^## Index/ { on = 1; next } /^## / { on = 0 } on' docs/REFERENCE.md)
+	while IFS= read -r name; do
+		grep -qF -- "\`$name\`" <<< "$index" || { ok=0; echo "  not in the index of docs/REFERENCE.md: $name"; }
+	done < <("${builds[0]}" -n)
+	check "docs/REFERENCE.md has every built-in name" "$ok"
+	ok=1
+	tr '()[]{}`"'"'"';,\t ' '\n' < docs/MODELS.md | sort -u > "$out/tokens"
+	while IFS= read -r name; do
+		grep -qxF -- "$name" "$out/tokens" || { ok=0; echo "  not in docs/MODELS.md: $name"; }
+	done < <("${builds[0]}" -n)
+	[ "$(wc -c < docs/MODELS.md)" -lt 16000 ] || { ok=0; echo "  docs/MODELS.md is 16 KB or more: too big for a small model's context"; }
+	check "docs/MODELS.md has every built-in name and fits a small model" "$ok"
+fi
+
+# A build with no system call for memory (-DGAEL_NO_MMAP): every table and the heap come from one static pool of 64 MiB,
+# the tables 32 times smaller (-DGAEL_SHRINK=5). It is what a WASM or Android build starts from. It must not import
+# mmap or munmap, and every example but bigvec (its vec is bigger than the pool) must print what the full build does.
+if command -v gcc > /dev/null && command -v nm > /dev/null; then
+	if gcc "${flags[@]}" -O2 -DGAEL_NO_MMAP -DGAEL_SHRINK=5 -DGAEL_POOL_BYTES='((size_t)64 << 20)' -c -o "$out/nommap.o" src/main.c 2> "$out/nommap.log" \
+		&& gcc -o "$out/gael-nommap" "$out/nommap.o" -lm -ldl; then
+		ok=1
+		nm -u "$out/nommap.o" | grep -qE ' (mmap|munmap)(@|$)' && { ok=0; echo "  the no-mmap build imports mmap or munmap"; }
+		check "the no-mmap build asks the system for no memory" "$ok"
+		for f in examples/*.gael; do
+			n=${f%.gael}
+			[ -f "$n.out" ] && [ ! -f "$n.env" ] && [ "${n##*/}" != bigvec ] || continue
+			ok=1
+			input=/dev/null
+			[ -f "$n.in" ] && input=$n.in
+			args=()
+			[ -f "$n.args" ] && read -r -a args < "$n.args"
+			"$out/gael-nommap" "$f" "${args[@]}" < "$input" > "$out/stdout" 2> "$out/stderr" || ok=0
+			cmp -s "$out/stdout" "$n.out" || ok=0
+			check "no-mmap build: $f" "$ok"
+		done
+	else
+		echo "FAIL build with -DGAEL_NO_MMAP:"; sed 's/^/  /' "$out/nommap.log"; fail=$((fail + 1))
+	fi
+fi
+
+echo "$pass passed, $fail failed (${#builds[@]} builds)"
+[ "$fail" = 0 ]

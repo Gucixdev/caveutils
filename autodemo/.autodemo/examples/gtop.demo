@@ -1,0 +1,13 @@
+# gtop: process viewer from holyc/notcoreutils
+Size 140x38
+Theme dark
+Title "gtop"
+Cd /tmp
+Run $AUTODEMO_ROOT/bin/gtop
+Sleep 2s
+Caption "Live processes" bottom
+SendKey Down Down Down
+Sleep 1s
+SendKey q
+Sleep 300ms
+Loop

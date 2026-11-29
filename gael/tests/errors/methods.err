@@ -1,0 +1,30 @@
+tests/errors/methods.gael:29:26: error: a field is (name : type), or (name : type default)
+tests/errors/methods.gael:7:7: error: Foo.bar: Foo is not a type; a dot in a function's name comes after the struct or enum it belongs to, like Vec2.len
+tests/errors/methods.gael:8:7: error: int.bar: int is a built-in type; only structs and enums have functions of their own
+tests/errors/methods.gael:9:7: error: Dir.north is a variant of Dir; choose another name for the function
+tests/errors/methods.gael:10:7: error: Vec2.a.b: a function's name has a dot only between a type and a name, like Vec2.len
+tests/errors/methods.gael:13:8: error: +: Vec2.add takes Vec2 as its second value, this is float
+tests/errors/methods.gael:14:4: error: - on Vec2 calls Vec2.sub, which is not there: (defn Vec2.sub ((a : Vec2) (b : ...)) : Vec2 ...)
+tests/errors/methods.gael:15:4: error: - on Vec2 calls Vec2.negate, which is not there: (defn Vec2.negate ((a : Vec2)) : Vec2 ...)
+tests/errors/methods.gael:16:4: error: * on Vec2 calls Vec2.mul, which must take two values, the first of that type, and return a value
+tests/errors/methods.gael:17:4: error: < on Vec2 calls Vec2.compare, which is not there: (defn Vec2.compare ((a : Vec2) (b : Vec2)) : int ...), below 0 when a comes first
+tests/errors/methods.gael:18:4: error: = on Vec2 calls Vec2.equal, which must take two Vec2 and return bool
+tests/errors/methods.gael:19:4: error: = on P calls P.equal, or P.compare, and neither is there: (defn P.equal ((a : P) (b : P)) : bool ...)
+tests/errors/methods.gael:20:4: error: < on Dir calls Dir.compare, which is not there: (defn Dir.compare ((a : Dir) (b : Dir)) : int ...), below 0 when a comes first
+tests/errors/methods.gael:21:8: error: len on Vec2 calls Vec2.len, which is not there: (defn Vec2.len ((x : Vec2)) : int ...)
+tests/errors/methods.gael:22:8: error: get on Vec2 calls Vec2.get, which is not there: (defn Vec2.get ((x : Vec2) (i : ...)) : ... ...)
+tests/errors/methods.gael:23:17: error: println: % code 1 wants a string, this value is Vec2; %v writes any value, and Vec2.text would be what %s writes: (defn Vec2.text ((x : Vec2)) : string ...)
+tests/errors/methods.gael:24:4: error: v is Vec2; it has no field nothing and Vec2 has no function nothing; its fields are x, y
+tests/errors/methods.gael:25:4: error: Vec2.heal gives a new Vec2 and this drops it; it cannot change v, which it got a copy of, so keep what it gives: (set v (v.heal ...))
+tests/errors/methods.gael:26:4: error: d is Dir, which has no function go
+tests/errors/methods.gael:27:8: error: +: int and Vec2 do not mix; with Vec2 first, + would call its function
+tests/errors/methods.gael:28:11: error: for over Vec2 goes through Vec2.len and Vec2.get: (defn Vec2.len ((x : Vec2)) : int ...) and (defn Vec2.get ((x : Vec2) (i : int)) : ... ...)
+tests/errors/methods.gael:29:20: error: the default of x is string, the field is int
+tests/errors/methods.gael:33:1: error: B has 3 fields (name, hp, mp), got 0 values; name has no default, so it must be given
+tests/errors/methods.gael:34:1: error: B has 3 fields (name, hp, mp), got 1 value; mp has no default, so it must be given
+tests/errors/methods.gael:35:1: error: B: missing fields name, mp
+tests/errors/methods.gael:36:2: error: C.init must return C: (C ...) calls it to make one
+tests/errors/methods.gael:37:17: error: Vec2.heal gives a new Vec2 and this drops it; keep what it gives in a variable, or pass it on
+tests/errors/methods.gael:38:30: error: Vec2 has no field heal; Vec2.heal is a function, called in parens: ((expr).heal ...)
+tests/errors/methods.gael:39:17: error: x is a field (float), not a function: (expr).x without the parens around it reads it
+tests/errors/methods.gael:40:17: error: the value is Vec2; it has no field nope and Vec2 has no function nope; its fields are x, y

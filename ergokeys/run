@@ -1,0 +1,20 @@
+#!/bin/bash
+# run - build ergokeys and run every test. No arguments.
+set -u
+cd "$(dirname "$0")" || exit 2
+
+echo "== build"
+./build || exit 2
+
+echo "== tests"
+sh tests/run-tests || exit 1
+
+echo "== lean proofs (suggest keeps one action per chord)"
+lean4/run || exit 1
+
+echo "== example: simulate (the config of the first of hyprland, sway, i3, dwl found here, else the sample file)"
+if ./out/ergokeys simulate > /dev/null 2>&1; then src=""; else src=tests/data/sample.tsv; fi
+./out/ergokeys simulate $src 2> /dev/null | head -30
+echo
+echo "== example: what suggest would change"
+./out/ergokeys suggest $src 2> /dev/null | sed -n 1,5p

@@ -1,0 +1,276 @@
+#!/usr/bin/env bash
+# opener - what opens a file from nnn. Enter and e use this one script and one list.
+#
+#   opener FILE           Enter: the first program for this kind of file that can start from here; never a question
+#   opener --edit FILE    e (through smart-edit): the first at once; for a kind marked ? it asks which
+#   opener --list FILE    the kind of a file and the programs offered for it; opens nothing
+#   opener --config       edit the list in frost
+#
+# The list is ~/.config/opener/programs.conf (written with the defaults at first use; $OPENER_CONF moves it).
+# In the menu of e: a number opens, d and a number (d2) also makes it the first from then on, c edits the list,
+# q opens nothing, a bare Enter takes the first.
+#
+# nnn without -c starts the Enter opener with no terminal at all, so there a menu or frost cannot be used: only
+# programs with a window. With nnn -c, Enter has the terminal and takes the first program, frost too.
+#
+###todo
+# 3D stl/fbx/gltf/material
+
+set -u
+
+CONF="${OPENER_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/opener/programs.conf}"
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+
+defaults() {
+    cat <<'EOF'
+# What opens what from nnn. One line for a kind of file: the programs, the first is the default.
+# A ? after the kind: e asks which one. Enter never asks: it takes the first that can start.
+# Any program on PATH can be written here; one that is not installed is left out.
+pdf?      firefox gimp
+json?     firefox frost emacs
+image?    imv mpv gimp krita nsxiv display
+# a gif plays over and over; in mpv L switches the loop and space stops it
+gif?      mpv imv vlc ffplay firefox gimp
+video?    mpv vlc
+audio?    mpv vlc
+html?     firefox frost emacs
+svg?      firefox inkscape imv frost
+archive?  list extract
+text      frost emacs firefox
+other?    frost emacs mpv
+# these need an X server: with no DISPLAY they are left out
+x11       emacs nsxiv display feh sxiv
+EOF
+}
+
+make_conf() {
+    [ -e "$CONF" ] && return
+    mkdir -p "$(dirname "$CONF")" && defaults > "$CONF"
+}
+
+# the words of a line of the list: "json" finds "json" and "json?"
+words_of() {
+    awk -v kind="$1" '{ sub(/#.*/, "") } $1 == kind || $1 == kind "?" { print; exit }' "$CONF"
+}
+
+default_line() {
+    defaults | awk -v kind="$1" '$1 == kind || $1 == kind "?" { print; exit }'
+}
+
+kind_of() {
+    local file="$1" ext mime
+    ext="${file##*.}"
+    ext="${ext,,}"
+    mime="$(file --mime-type -b -L -- "$file" 2>/dev/null)"
+    case "$ext" in
+        html|htm|xhtml) echo html; return ;;   # file(1) often says text/plain for small pages
+        json|jsonc|ipynb) echo json; return ;;
+        svg) echo svg; return ;;
+        gif) echo gif; return ;;
+    esac
+    case "$mime" in
+        application/pdf) echo pdf ;;
+        application/json) echo json ;;
+        image/svg+xml) echo svg ;;
+        image/gif) echo gif ;;
+        image/*) echo image ;;
+        video/*) echo video ;;
+        audio/*) echo audio ;;
+        text/html|application/xhtml+xml) echo html ;;
+        application/zip|application/x-tar|application/gzip|application/x-bzip2|application/x-xz|\
+        application/x-7z-compressed|application/x-rar|application/vnd.rar|application/zstd) echo archive ;;
+        text/*|application/javascript|application/x-sh|application/x-shellscript|inode/x-empty) echo text ;;
+        *)
+            if file -b -L -- "$file" | grep -qiE 'text|script|source'; then echo text; else echo other; fi ;;
+    esac
+}
+
+flatpak_id() {
+    case "$1" in
+        firefox) echo org.mozilla.firefox ;;
+        gimp) echo org.gimp.GIMP ;;
+        krita) echo org.kde.krita ;;
+        inkscape) echo org.inkscape.Inkscape ;;
+    esac
+}
+
+can_run() {
+    case "$1" in
+        list|extract) return 0 ;;
+    esac
+    if [ -z "${DISPLAY:-}" ] && [[ " $(words_of x11) " == *" $1 "* ]]; then return 1; fi
+    command -v "$1" >/dev/null 2>&1 && return 0
+    local id
+    id="$(flatpak_id "$1")"
+    [ -n "$id" ] && flatpak info "$id" >/dev/null 2>&1
+}
+
+in_terminal() {
+    case "$1" in
+        frost|less|list|extract|vim|nvim|nano) return 0 ;;
+    esac
+    return 1
+}
+
+# a window program is started apart from nnn, so it stays when nnn goes on
+apart() { setsid -f "$@" </dev/null >/dev/null 2>&1; }
+
+firefox_open() { # a flatpak sees only some folders: any other file is handed to it one by one
+    local path="$1"
+    if command -v firefox >/dev/null 2>&1; then apart firefox "$path"; return; fi
+    case "$path" in
+        /data/dev/*|"$HOME"/Downloads/*) apart flatpak run org.mozilla.firefox "$path" ;;
+        *) apart flatpak run --file-forwarding org.mozilla.firefox @@ "$path" @@ ;;
+    esac
+}
+
+archive() { # archive list|extract PATH
+    local what="$1" path="$2" name="${2,,}" dir n=2
+    if [ "$what" = list ]; then
+        case "$name" in
+            *.zip) unzip -l "$path" ;;
+            *.7z) 7z l "$path" ;;
+            *.tar|*.tar.*|*.tgz|*.tbz2|*.txz) tar tf "$path" ;;
+            *.zst) zstd -l "$path" ;;
+            *) tar tf "$path" ;;
+        esac | less
+        return
+    fi
+    dir="${path%.*}"
+    [ -e "$dir" ] && { while [ -e "$dir-$n" ]; do n=$((n + 1)); done; dir="$dir-$n"; }  # never over what is there
+    mkdir -p "$dir" || return
+    case "$name" in
+        *.zip) unzip "$path" -d "$dir" ;;
+        *.7z) 7z x "$path" -o"$dir" ;;
+        *.tar|*.tar.*|*.tgz|*.tbz2|*.txz) tar xf "$path" -C "$dir" ;;
+        *.zst) zstd -d "$path" -o "$dir/$(basename "${path%.*}")" ;;
+        *) tar xf "$path" -C "$dir" ;;
+    esac
+    echo "  Rozpakowano do: $dir"
+    read -r -p "  [Enter]"
+}
+
+open_with() { # open_with PROGRAM KIND PATH
+    local prog="$1" kind="$2" path="$3" id
+    case "$prog" in
+        list|extract) archive "$prog" "$path" ;;
+        firefox) firefox_open "$path" ;;
+        mpv)
+            case "$kind" in
+                image) apart mpv --no-config --image-display-duration=inf --force-window=yes "$path" ;;
+                gif) apart mpv --no-config --loop-file=inf --image-display-duration=inf --force-window=yes "$path" ;;
+                *) apart mpv --force-window=yes "$path" ;;   # sound too gets a window, so it can be stopped
+            esac ;;
+        vlc)
+            # vlc's own pick for a gif shows one still frame for 10 s; the ffmpeg reader animates it
+            if [ "$kind" = gif ]; then apart vlc --demux=avformat --repeat "$path"; else apart vlc "$path"; fi ;;
+        ffplay)
+            if [ "$kind" = gif ]; then apart ffplay -loop 0 "$path"; else apart ffplay "$path"; fi ;;
+        *)
+            if in_terminal "$prog"; then "$prog" "$path"; return; fi
+            if command -v "$prog" >/dev/null 2>&1; then apart "$prog" "$path"; return; fi
+            id="$(flatpak_id "$prog")"
+            apart flatpak run "$id" "$path" ;;
+    esac
+}
+
+say_nothing_opens() {
+    local text
+    text="nothing in the list for $2 can open $(basename "$1") from here (opener --config)"
+    echo "opener: $text" >&2
+    command -v notify-send >/dev/null 2>&1 && notify-send "opener" "$text"
+    return 1
+}
+
+make_first() { # make_first KIND PROGRAM: this program leads its line from now on; the rest of the list stays
+    local new
+    [ -n "$(words_of "$1")" ] || default_line "$1" >> "$CONF"   # a list written before this kind was known
+    new="$(awk -v kind="$1" -v prog="$2" '
+        !done && !/^[[:space:]]*#/ && ($1 == kind || $1 == kind "?") {
+            note = ""
+            if ((at = index($0, "#")) > 0) { note = " " substr($0, at); $0 = substr($0, 1, at - 1) }
+            line = sprintf("%-9s %s", $1, prog)
+            for (i = 2; i <= NF; i++) if ($i != prog) line = line " " $i
+            print line note
+            done = 1
+            next
+        }
+        { print }' "$CONF")" && printf '%s\n' "$new" > "$CONF"
+}
+
+main() {
+    local mode=enter
+    case "${1:-}" in
+        --edit) mode=edit; shift ;;
+        --list) mode=list; shift ;;
+        --config) make_conf; exec frost "$CONF" ;;
+        --help|-h) sed -n '2,/^set -u/{/^#/s/^# \{0,1\}//p}' "$SELF"; return 0 ;;
+    esac
+    [ $# -ge 1 ] || { echo "opener: which file?" >&2; return 2; }
+    make_conf
+    local path kind line asks=0
+    path="$(readlink -f -- "$1")"
+    kind="$(kind_of "$path")"
+    line="$(words_of "$kind")"
+    [ -n "$line" ] || line="$(default_line "$kind")"
+    local -a all offered=()
+    read -r -a all <<< "$line"
+    [[ "${all[0]:-}" == *"?" ]] && asks=1
+    local prog
+    for prog in "${all[@]:1}"; do
+        [[ "$prog" == \#* ]] && break
+        can_run "$prog" && offered+=("$prog")
+    done
+
+    if [ "$mode" = list ]; then
+        echo "$kind: ${offered[*]:-}"
+        return 0
+    fi
+
+    if [ "$mode" = enter ]; then
+        local has_terminal=0
+        [ -t 0 ] && [ -t 1 ] && has_terminal=1
+        for prog in "${offered[@]}"; do
+            if [ $has_terminal = 1 ] || ! in_terminal "$prog"; then
+                open_with "$prog" "$kind" "$path"
+                return
+            fi
+        done
+        say_nothing_opens "$path" "$kind"
+        return
+    fi
+
+    if [ ${#offered[@]} -eq 0 ]; then
+        say_nothing_opens "$path" "$kind"
+        return
+    fi
+    if [ $asks = 0 ] || [ ${#offered[@]} -eq 1 ]; then
+        open_with "${offered[0]}" "$kind" "$path"
+        return
+    fi
+    local answer number first i
+    printf '\n  %s  (%s)\n\n' "$(basename "$path")" "$kind"
+    for i in "${!offered[@]}"; do printf '   %d) %s\n' $((i + 1)) "${offered[$i]}"; done
+    printf '\n  numer = otwórz   d+numer = od teraz domyślny   c = lista   q = nic   [Enter = 1]\n'
+    while true; do
+        printf '  > '
+        read -r answer || return 0
+        first=0
+        case "$answer" in
+            q) return 0 ;;
+            c) frost "$CONF"; return ;;
+            d*) first=1; number="${answer#d}"; number="${number# }" ;;
+            "") number=1 ;;
+            *) number="$answer" ;;
+        esac
+        if [[ "$number" =~ ^[0-9]+$ ]] && [ "$number" -ge 1 ] && [ "$number" -le ${#offered[@]} ]; then
+            prog="${offered[$((number - 1))]}"
+            [ $first = 1 ] && make_first "$kind" "$prog"
+            open_with "$prog" "$kind" "$path"
+            return
+        fi
+        echo "  1-${#offered[@]}, d1-d${#offered[@]}, c albo q"
+    done
+}
+
+main "$@"

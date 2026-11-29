@@ -1,0 +1,10 @@
+tests/errors/fields.gael:3:15: error: Vec2 has no field z; its fields are x, y
+tests/errors/fields.gael:5:15: error: n is int, it has no fields
+tests/errors/fields.gael:6:1: error: Vec2 has 2 fields (x, y), got 1 value
+tests/errors/fields.gael:7:1: error: Vec2: missing field y
+tests/errors/fields.gael:8:14: error: Vec2: field x is given twice; give it once
+tests/errors/fields.gael:9:14: error: Vec2 has no field w; its fields are x, y
+tests/errors/fields.gael:10:7: error: Vec2: field x is float, the value is int
+tests/errors/fields.gael:11:10: error: set: v.y is float, the value is string
+tests/errors/fields.gael:12:16: error: + on Vec2 calls Vec2.add, which is not there: (defn Vec2.add ((a : Vec2) (b : ...)) : Vec2 ...)
+tests/errors/fields.gael:13:2: error: = on Vec2 calls Vec2.equal, or Vec2.compare, and neither is there: (defn Vec2.equal ((a : Vec2) (b : Vec2)) : bool ...)

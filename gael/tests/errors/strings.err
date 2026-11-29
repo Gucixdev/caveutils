@@ -1,0 +1,11 @@
+tests/errors/strings.gael:1:28: error: format: % code 1 wants an int, this value is string
+tests/errors/strings.gael:2:19: error: sh takes a string, not int
+tests/errors/strings.gael:3:1: error: system takes one value: (system command)
+tests/errors/strings.gael:4:18: error: + works on numbers, not string; to join strings write (format "%s%s" a b)
+tests/errors/strings.gael:5:8: error: n is declared int, its value is (option int)
+tests/errors/strings.gael:6:9: error: format: the first argument must be a string literal (its % codes are checked while compiling)
+tests/errors/strings.gael:7:1: error: substr takes 3 values: (substr s from to)
+tests/errors/strings.gael:8:27: error: substr: from is string, it must be int
+tests/errors/strings.gael:9:21: error: join: v is string, it must be (vec string)
+tests/errors/strings.gael:10:21: error: char takes an int, not string
+tests/errors/strings.gael:11:21: error: find: s is int, it must be string

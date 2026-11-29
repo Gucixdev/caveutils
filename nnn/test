@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Builds an ASan+UBSan binary and runs the bats tests on it (and on the normal ./nnn when it exists).
+# NNN_TEST_TMP=dir picks the scratch filesystem (default /data/dev/nnntest), NNN_TEST_KEEP=1 keeps the temp dirs.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+out=${TMPDIR:-/tmp}/nnn-asan.$$
+gcc -DNORL -DDIM_FILTERED -std=c11 -Wall -Wextra -Wshadow -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+	-D_DEFAULT_SOURCE -D_XOPEN_SOURCE=600 $(pkg-config --cflags ncursesw) -o "$out" src/nnn.c $(pkg-config --libs ncursesw) -lpthread
+status=0
+NNN_BIN=$out ASAN_OPTIONS=detect_leaks=1 bats tests/ || status=$?
+[ "${NNN_TEST_KEEP:-}" = 1 ] || { [ -f "$out" ] && rm -f "$out"; }
+exit $status

@@ -1,0 +1,1 @@
+tests/errors/div-zero.gael:1:39: runtime error: division by zero; test the divisor first: (if (= b 0) 0 (/ a b))

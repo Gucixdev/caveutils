@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# $EDITOR/$VISUAL (the e key of nnn). One file goes to "opener --edit": text straight into frost, other kinds as the
+# one list says (opener --config), asking where a kind is marked ?. Anything else a program may pass to an editor
+# (+LINE, several files, a file not there yet) goes to frost as it came.
+# git commit does not come here: core.editor in .gitconfig is its own.
+
+if [ $# -eq 1 ] && [ -f "$1" ]; then
+    exec "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/opener" --edit "$1"
+fi
+# frost runs in this terminal and nnn waits for it (Ctrl-S saves, Ctrl-Q quits)
+exec frost "$@"

@@ -1,0 +1,1 @@
+tests/errors/coroutine-arena.gael:3:10: runtime error: a coroutine cannot pause inside an arena: the arena would end out of turn; leave the arena before sleep or yield

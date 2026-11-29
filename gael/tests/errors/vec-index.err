@@ -1,0 +1,1 @@
+tests/errors/vec-index.gael:3:15: runtime error: index 3 is outside a vec of 3; an index runs from 0 to 2

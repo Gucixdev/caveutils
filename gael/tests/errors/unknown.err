@@ -1,0 +1,1 @@
+tests/errors/unknown.gael:1:15: error: unknown name score; declare it with (let ((score value)) ...) or (def score value), or check the spelling

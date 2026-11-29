@@ -1,0 +1,50 @@
+.TH RM 1 "2026-11-29" "caveutils" "caveutils Manual"
+.SH NAME
+rm \- remove files, with a progress bar for big recursive deletes
+.SH SYNOPSIS
+.B rm
+.RI [ OPTION ]...\&
+.I FILE...
+.SH DESCRIPTION
+With
+.B \-r
+and a terminal on standard error,
+.B rm
+first counts what is there, then deletes it and shows the part done, the number of entries, the bytes freed, the time
+spent and the time left. Nothing is drawn for a delete that takes under 0.3 seconds.
+.PP
+In every other case it runs
+.I /usr/bin/rm
+with the same arguments: no terminal (scripts, pipes), no
+.BR \-r ,
+any option besides those below, an operand that is "." or ".." or "/" or a symbolic link written with a trailing slash,
+and
+.B \-r
+without
+.B \-f
+when something in the tree is write protected or cannot be read.
+.SH OPTIONS
+These keep the progress bar:
+.BR \-r ,
+.BR \-R ,
+.BR \-\-recursive ,
+.BR \-f ,
+.BR \-\-force ,
+.BR \-d ,
+.BR \-\-dir ,
+.BR \-\-one\-file\-system ,
+.BR \-\-preserve\-root ,
+.BR \-\- .
+.SH THE ESTIMATE
+One entry counts as one unit of work, plus one unit for each MiB it frees. The speed used is the mean of the average
+so far and the speed of the last few seconds. It is an estimate: a filesystem may free the space after the call has
+returned.
+.SH ENVIRONMENT
+.TP
+.B CAVE_RM_PROGRESS=1
+Show the bar at once, also without a terminal.
+.SH EXIT STATUS
+0 when everything asked for is gone, 1 otherwise. Interrupted with Ctrl\-C it says how far it got.
+.SH SEE ALSO
+.BR rm (1)
+of GNU coreutils.

@@ -1,0 +1,5 @@
+Send "x"
+bogus 1
+Sleep 5parsecs
+SendKey Enter Nonsense
+Size 3x3

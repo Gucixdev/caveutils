@@ -1,0 +1,11 @@
+# build output and local caches
+node_modules/
+target/
+.venv/
+__pycache__/
+*.pyc
+/autodemo/bin/
+# code graphs, retired files and third-party checkouts stay on disk only
+graphify-out/
+trash/
+/netman/references/

@@ -1,0 +1,8 @@
+tests/errors/types-decl.gael:1:36: error: Node cannot hold a Node, not even in an option: its size would have no end; (vec Node) can
+tests/errors/types-decl.gael:2:24: error: Inner is declared below; declare a type above the structs that use it
+tests/errors/types-decl.gael:4:25: error: field a twice; give each field its own name
+tests/errors/types-decl.gael:5:18: error: a field cannot be unit; leave it out
+tests/errors/types-decl.gael:5:29: error: unknown type nosuch; a type is int, float, bool, string, a sized number like u8, a struct or enum declared above, or (vec T), (map K V), (option T), (pool T)
+tests/errors/types-decl.gael:6:7: error: enum Empty needs at least one variant: (enum Dir north south)
+tests/errors/types-decl.gael:7:17: error: variant a twice; give each variant its own name
+tests/errors/types-decl.gael:8:7: error: Inner is already a type; choose another name

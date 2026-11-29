@@ -1,0 +1,1 @@
+tests/errors/shift-range.gael:1:15: runtime error: a shift by 64 does not fit a 64-bit int; a count runs from 0 to 63

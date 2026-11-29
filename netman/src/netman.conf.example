@@ -1,0 +1,209 @@
+# netman.conf - the settings file of netman. Copy to /etc/netman/netman.conf (system) or ~/.config/netman/netman.conf (you; wins).
+# Every key is shown with its default, commented out. Uncomment and change what you want, or use:
+#     netman config set wifi.backend iwd        netman config toggle vpn.killswitch        netman config show        netman config check
+# Environment variables override the files: NETMAN_<SECTION>_<KEY>, e.g. NETMAN_WIFI_BACKEND=wpa.
+# Booleans: yes|no (true/false/on/off/1/0 are accepted). A value with '#' in it must be "quoted".
+
+[wifi]
+# Wi-Fi support: the wifi commands, the Wi-Fi tab. no = skipped everywhere (CLI says 'wifi disabled in config').
+# enabled = yes
+# Which daemon to talk to. auto = wpa_supplicant if its control socket exists for the interface, else iwd. (auto|iwd|wpa)
+# backend = auto
+# The daemon joins known networks by itself (per-network switch: wifi known autoconnect SSID on|off).
+# autoconnect = yes
+# dBm at or above which a signal is 'good' (green in the TUI, 4 quality steps). (-120..0)
+# rssi_good = -55
+# dBm at or above which a signal is 'ok'. Must be lower than rssi_good. (-120..0)
+# rssi_ok = -65
+# dBm at or above which a signal is 'weak' (below it: bad). Must be lower than rssi_ok. (-120..0)
+# rssi_weak = -75
+
+[bluetooth]
+# Bluetooth support: the bt commands, the Bluetooth tab.
+# enabled = yes
+# Register netman's own pairing agent (PIN / passkey / confirmation prompts). no = rely on another agent such as your desktop's.
+# agent = yes
+
+[net]
+# Ethernet / IP management: the net and roam commands, the Ethernet/IP tab.
+# enabled = yes
+# Built-in DHCPv4 client. no = `net dhcp` is refused and dhcp profiles are not applied (static profiles only).
+# dhcp = yes
+# Where DNS servers go: resolved = systemd-resolved, resolvconf = write /etc/resolv.conf, auto = resolved when it runs. (auto|resolved|resolvconf)
+# dns_mode = auto
+# Lease cache and the per-machine MAC secret.
+# state_dir = /var/lib/netman
+
+[roaming]
+# Autoconnect policy and the `roam` commands.
+# enabled = yes
+# Check connectivity after a network comes up (needs probe_url); a captive portal or no internet counts as a failure.
+# probe = yes
+# Plain-http URL fetched by the probe: 204 = internet, any other answer = captive portal. Empty = no probing.
+# probe_url = http://connectivitycheck.gstatic.com/generate_204
+# Use a stable random (locally administered) MAC per profile instead of the hardware address.
+# random_mac = no
+# A network scoring below this (0..100: signal, gateway RTT, loss, captive portal) is dropped for another candidate. (0..100)
+# score_threshold = 20
+
+[vpn]
+# WireGuard / OpenVPN / provider support: the vpn commands, the VPN tab.
+# enabled = yes
+# `vpn up` also turns the nftables kill switch on (traffic only through the tunnel).
+# killswitch = no
+# The daemon reconnects a tunnel that died or whose handshake went stale.
+# watchdog = yes
+# OpenVPN profiles (NAME.ovpn). no = `vpn up` refuses them.
+# openvpn = yes
+# IPsec / IKEv2 profiles (Type = ipsec, strongSwan swanctl). no = `vpn up` refuses them.
+# ipsec = yes
+# L2TP/IPsec profiles (Type = l2tp, xl2tpd + pppd). no = `vpn up` refuses them.
+# l2tp = yes
+# OpenConnect profiles: AnyConnect, GlobalProtect, Pulse, ... (Type = openconnect). no = `vpn up` refuses them.
+# openconnect = yes
+# SSTP profiles are recognised but not supported (no maintained client): this only changes the message.
+# sstp = yes
+
+[firewall]
+# Firewall management. no = fw apply / confirm / rollback are refused (show, plan, diff and preset still work). Off by default: it changes your rules.
+# enabled = no
+# Ruleset `fw plan` and `fw apply` start from when you name no preset. (workstation|lockdown)
+# preset = workstation
+# fw apply rolls back by itself unless you run `fw confirm` within this many seconds. 0 = apply for good at once. (0..3600)
+# confirm_s = 30
+# Zone of interfaces that have none: trusted = accept all, home, public (stealth + limits), untrusted (nothing in). (trusted|home|public|untrusted)
+# default_zone = public
+
+[metrics]
+# Interface counters and rates: the metrics commands, the rates in the TUI.
+# enabled = yes
+# Where `metrics record` appends one TSV file per interface (rotated at 1 MiB).
+# dir = /var/lib/netman/metrics
+# Seconds between samples for `metrics watch` and `metrics record --loop`. (1..3600)
+# interval_s = 5
+
+[bridge]
+# Bridges (`netman bridge ...`, bridge profiles, the Links tab). Off by default: it creates links and enslaves interfaces.
+# enabled = no
+
+[vlan]
+# VLAN / QinQ / macvlan / ipvlan / veth / dummy devices (`netman vlan ...`, their profiles, the Links tab). Off by default: it creates links.
+# enabled = no
+
+[route]
+# Routes, policy rules and ECMP multi-uplink failover (`netman route ...`, their profiles, the Links tab). Off by default: it changes the routing table.
+# enabled = no
+# ECMP: per-uplink ICMP probe timeout and the tick between probes (ms). (100..60000)
+# probe_ms = 1000
+
+[link]
+# Per-link settings: ethtool, MTU, IPv6 sysctls, Wake-on-LAN (`netman link ...`, their profiles, the Links tab). Off by default: it changes interfaces.
+# enabled = no
+
+[dot1x]
+# Wired 802.1X (a wpa_supplicant per interface: `netman dot1x ...`, their profiles, the Links tab). Off by default.
+# enabled = no
+
+[licence]
+# Where licence (.lic) and VPN key (.key) files live.
+# dir = /etc/netman/licences
+# `licence status` flags a licence expiring within this many days. (0..365)
+# warn_days = 30
+# Command (split on spaces, no shell) run by `licence renew NAME`: gets NAME CURRENT_PATH NEW_PATH and must write the renewed licence to NEW_PATH. netman never contacts a network for renewal itself.
+# renew_hook = ""
+# Command run after `key rotate NAME`: gets NAME NEW_PUBKEY; failing restores the old key.
+# key_apply_hook = ""
+# Licence files, expiry check, renewal hook and WireGuard key rotation: the licence and key commands, the licence line in the Links tab.
+# enabled = yes
+
+[tether]
+# USB / Bluetooth tethering detection and share-out: `netman tether`, tether profile adds, the tether rows in the Links tab. Off by default: sharing changes firewall and forwarding.
+# enabled = no
+
+[wireguard]
+# Native WireGuard (generic netlink): the wg commands and WireGuard profiles of the vpn commands. no = only OpenVPN profiles work.
+# enabled = yes
+
+[nmapi]
+# NetworkManager D-Bus API (org.freedesktop.NetworkManager) served by `netman daemon`, so nm-applet / libnm / nmcli style clients work against netman.
+# enabled = yes
+# Seconds between the daemon's looks at the links and the Wi-Fi state (it emits the D-Bus signals for whatever changed). (1..3600)
+# refresh_s = 5
+
+[tor]
+# Tor routing (`netman tor ...`, the Tor tab). Off by default: it loads a fail-closed firewall table and runs a tor process. Needs tor installed.
+# enabled = no
+# transparent: nftables sends the routed users' TCP and DNS through Tor and DROPS everything else (no leaks). socks: only prints the SOCKS address; apps that ignore it are not protected. (transparent|socks)
+# mode = transparent
+# Tor SocksPort on 127.0.0.1 (per-app mode). (1..65535)
+# socks_port = 9050
+# Tor TransPort on 127.0.0.1 (transparent mode). (1..65535)
+# trans_port = 9040
+# Tor DNSPort on 127.0.0.1 (transparent mode). (1..65535)
+# dns_port = 5353
+# Tor ControlPort on 127.0.0.1. 0 = a unix socket in tor.dir (default, safer). Cookie authentication either way. (0..65535)
+# control_port = 0
+# Where the generated torrc, data directory, cookie and hidden-service keys live (tmpfs by default).
+# dir = /run/netman/tor
+# Persisted bridges, exit country and hidden services (what `netman tor bridge|exit|hs` edit).
+# profile = /etc/netman/tor.conf
+# Account tor runs as. Its traffic is the only one the firewall lets out.
+# user = tor
+# Numeric uids forced through Tor, comma separated. Empty = everybody but tor's own user.
+# route_uids = ""
+# Interfaces whose forwarded traffic (hotspot, router) is also forced through Tor, e.g. wlan1. Empty = none.
+# route_ifaces = ""
+# obfs4 pluggable transport binary, used when an obfs4 bridge is set.
+# obfs4_bin = /usr/bin/obfs4proxy
+# Snowflake pluggable transport binary, used when a snowflake bridge is set.
+# snowflake_bin = /usr/bin/snowflake-client
+
+[ssh]
+# SSH profiles and tunnels (`netman ssh ...`, the SSH tab). Off by default. Runs your ssh binary; host key checking is never turned off.
+# enabled = no
+# Profiles NAME.ssh (host, user, key, jump hosts, forwards, keepalive, reconnect).
+# dir = /etc/netman/ssh
+# Pid, state, log and ControlMaster sockets of running connections.
+# state_dir = /run/netman/ssh
+# known_hosts file netman uses (UserKnownHostsFile). Fill it with `netman ssh trust NAME SHA256:FINGERPRINT`.
+# known_hosts = /etc/netman/ssh/known_hosts
+# Absolute path of the ssh client. Empty = ssh from PATH.
+# ssh_bin = ""
+# Absolute path of ssh-keyscan, used by `ssh hostkey`. Empty = from PATH.
+# keyscan_bin = ""
+# Absolute path of ssh-keygen, used for fingerprints (-lf). Empty = from PATH.
+# keygen_bin = ""
+
+[mesh]
+# Mesh networks (`netman mesh ...`, the Mesh tab): batman-adv and a WireGuard full mesh. Off by default: it creates links.
+# enabled = no
+# Profiles NAME.mesh, peer lists NAME.peers and private keys NAME.key (mode 0600).
+# dir = /etc/netman/mesh
+# Absolute path of ip (iproute2), needed for batman-adv only; the WireGuard mesh uses netlink. Empty = from PATH.
+# ip_bin = ""
+# Absolute path of batctl, optional: tuning and `mesh neighbors` for batman-adv. Empty = from PATH.
+# batctl_bin = ""
+
+[bonding]
+# Link bonding (`netman bond ...`, the Bond tab). Off by default: it creates links. Bond profiles share the code of the other link modules.
+# enabled = no
+
+[tunnel]
+# GRE / gretap / ipip / sit / VXLAN / Geneve / L2TPv3 tunnels (`netman tunnel ...`, the Tunnel tab). Off by default: it creates links.
+# enabled = no
+# Tunnel profiles NAME.tun.
+# dir = /etc/netman/tunnel
+# Absolute path of ip (iproute2), used for L2TPv3 only; the other kinds use netlink. Empty = from PATH.
+# ip_bin = ""
+
+[tui]
+# TUI colours. (default|mono|light)
+# theme = default
+# Box drawing and glyphs. auto = by locale; no = plain ASCII. (auto|yes|no)
+# unicode = auto
+# How often the TUI re-reads the current tab (ms). Change it live with + and - in the TUI; Wi-Fi asks the radio for a real scan every 30 s. (500..60000)
+# refresh_ms = 2000
+
+[privileges]
+# When netman re-runs itself through sudo: auto = only when the command needs root, never, always. (auto|never|always)
+# sudo = auto

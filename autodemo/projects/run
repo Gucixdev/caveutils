@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# One file that defines every project demo. No arguments: ./projects/run
+# Per project: build it, write a .demo for each program into .autodemo/examples/REPO/ and render NAME.webp next to it.
+# Add a project = add a block at the bottom. `prog NAME -c CMD...` = your own commands, without -c = --help + man EXAMPLES
+# (the --help probe runs in the autodemo sandbox).
+set -u
+AD=$(cd "$(dirname "$0")/.." && pwd); BIN=$AD/autodemo; GH=${GH:-$HOME/dev/github}
+[ -x "$BIN" ] || make -C "$AD" >/dev/null || exit 1
+ok=0 bad=0
+
+prog() { # prog REPO PATH-TO-BINARY [-c CMD]...
+  local repo=$1 path=$2; shift 2
+  local name=${path##*/} dd=$AD/.autodemo/examples/$repo
+  [ -x "$path" ] || { echo "skip $repo/$name (not built: $path)"; bad=$((bad+1)); return; }
+  mkdir -p "$dd"
+  "$BIN" gen "$path" -d "$dd" "$@" || { bad=$((bad+1)); return; }
+  "$BIN" render "$dd/$name.demo" -o "$dd/$name.webp" && ok=$((ok+1)) || bad=$((bad+1))
+}
+hand() { # hand NAME or REPO/NAME: render the hand-written .autodemo/examples/NAME.demo (a real session) next to it
+  "$BIN" render "$AD/.autodemo/examples/$1.demo" && ok=$((ok+1)) || bad=$((bad+1))
+}
+build() { echo "== build $1"; (cd "$GH/$1" && shift && "$@") >/dev/null 2>&1 || echo "build failed in $1"; }
+
+# ---- notcoreutils ---------------------------------------------------------------------------------------------
+R=$GH/notcoreutils; B=$R/bin
+if [ -d "$R" ]; then
+  build notcoreutils make
+  prog notcoreutils $B/tree     -c 'tree -L 2' -c 'tree -d' -c 'tree -a -I src'
+  prog notcoreutils $B/cloc     -c 'cloc --table .' -c 'cloc --files .'
+  prog notcoreutils $B/dv       -c 'dv .' -c 'dv --top 3 .'
+  prog notcoreutils $B/colorado -c 'printf "INFO started 10.0.0.1:8080\nWARN slow \"query\" took 1200ms\nERROR failed\n" | colorado'
+  prog notcoreutils $B/tgates   -c 'tgates neg 1,0,-1' -c 'tgates min 1,0,-1 0,0,0' -c 'tgates max 1,0,-1 0,0,0' -c 'tgates diff 1,0,-1 -1,0,1'
+  prog notcoreutils $B/snip     -c 'snip add -t git -d "undo last commit" git reset --soft HEAD~1' -c 'snip add -t sys -d "disk use" df -h' -c 'snip list' -c 'snip tags'
+  prog notcoreutils $B/netcat   -c '(echo hello from netcat | netcat -l 9000 &) ; sleep 1 ; netcat localhost 9000'
+  prog notcoreutils $B/fzf      -c 'ls | fzf --filter=ma' -c 'printf "apple\nbanana\ncherry\n" | fzf --filter=an'
+  prog notcoreutils $B/man      -c 'man tree | head -n 24'
+  prog notcoreutils $B/notts   -c 'notts dnd status' -c 'notts --help'  # a real send needs the notification daemon, which the desktop already owns
+  # (none of them: gtop gets a full hand-written demo later; sudo, scenario, cb, xcb, wlcb, shot touch the real system or need a display)
+fi
+
+# ---- bash repo: a short overview per tool, real commands on files made in the private HOME (-s = hidden setup, -c = shown) ----
+R=$GH/bash
+if [ -d "$R/.git" ]; then
+  P='$HOME/proj'
+  prog bash $R/findfat -s "dd if=/dev/zero of=$P/big.iso bs=1M count=40 2>/dev/null && dd if=/dev/zero of=$P/src/data.bin bs=1M count=8 2>/dev/null" \
+       -c 'findfat -n 4' -c 'findfat -dir -n 2'
+  prog bash $R/todo -c 'todo "write the README"' -c 'todo "push the release"' -c 'todo ls' -c 'todo done 1' -c 'todo ls'
+  prog bash $R/trash -c 'ls' -c 'trash README.md' -c 'ls' -c 'ls ~/.local/share/Trash/files'
+  prog bash $R/morph -s "magick -size 320x200 gradient:blue-red $P/photo.png" -c 'morph -l' -c 'morph photo.png photo.webp' -c 'ls -l photo.*'
+  prog bash $R/manwriter -s "printf '#!/bin/sh\n# hello - say hello\n# usage: hello [-n N]\n' > $P/hello" -c 'manwriter hello' -c 'man -l hello.1 | head -n 8'
+  prog bash $R/metadata_cleaner -s "magick -size 160x120 gradient:green-black -set comment 'shot at 52.2N 21.0E' $P/photo.jpg" \
+       -c "identify -format '%c\n' photo.jpg" -c 'metadata_cleaner photo.jpg' -c "identify -format '[%c]\n' clean-photo.jpg"
+  prog bash $R/fixmedia -s "ffmpeg -loglevel error -f lavfi -i testsrc=size=160x120:rate=10:duration=2 -pix_fmt yuv420p $P/ok.mp4 && head -c 3000 $P/ok.mp4 > $P/broken.mp4" -c 'ls -l *.mp4' -c 'fixmedia -c ok.mp4 broken.mp4'
+  # not shown on purpose (touch the real system, need hardware, network or root): btth, wifi, cleaner, ezcontainers, flatseal, hf,
+  # gh (talks to GitHub), screenshot, scenario, sniff, logcollector, nmap, protonlauncher, comfy/*
+fi
+
+# ---- other repos. Repos that are being edited are not rebuilt here: a missing binary is reported and skipped. --------
+# lazytui: C library with a demo app; frost and filem8: big interactive programs, shown by their hand-written sessions
+if [ -d "$GH/lazytui" ]; then build lazytui make; hand lazytui; fi
+if [ -x "$GH/frost/target/release/frost" ]; then hand frost; else echo "skip frost (not built)"; bad=$((bad+1)); fi
+if [ -x "$GH/filem8/target/release/filem8" ]; then hand filem8; else echo "skip filem8 (not built)"; bad=$((bad+1)); fi
+
+# command line tools: --help + man examples, probe runs in the sandbox
+[ -x "$GH/netman/bin/netman" ] && hand netman/netman   # in a private network namespace: only a fresh loopback
+[ -x "$GH/qlogin/bin/qlogin" ] && hand qlogin/qlogin   # fake PAM + private bus, see examples/qlogin/run
+[ -x "$GH/gael/gael" ] || build gael ./build
+prog gael   $GH/gael/gael
+
+# no demo on purpose: vecindex (library + server, tests only), openapi (MCP server, python), steamdeck_launcher (iced window,
+# not run on a real Deck yet), symbiote and lean4 (skipped by decision).
+
+echo "done: $ok rendered, $bad skipped/failed -> $AD/.autodemo/examples/"

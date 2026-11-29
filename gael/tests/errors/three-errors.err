@@ -1,0 +1,3 @@
+tests/errors/three-errors.gael:2:8: error: + works on numbers, not bool; give it numbers of one type
+tests/errors/three-errors.gael:3:15: error: println: % code 1 wants string, this value is int
+tests/errors/three-errors.gael:4:6: error: set: unknown name nothing; set changes a variable that exists: declare it first with (let ((nothing value)) ...) or (def nothing value)

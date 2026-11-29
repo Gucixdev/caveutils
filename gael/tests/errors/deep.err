@@ -1,0 +1,1 @@
+tests/errors/deep.gael:1:35: runtime error: stack overflow: recursion too deep; give the function a case that ends it, or use a loop

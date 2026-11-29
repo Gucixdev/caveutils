@@ -1,7 +1,27 @@
 # caveutils
 
-Twelve small command-line tools, one C source file and one man page each. Things GNU coreutils
-already does well are deliberately not reimplemented here.
+Many small programs in one place. Take the one you need: each folder builds on its own and keeps its own
+README and licence.
+
+| folder | what it is |
+|---|---|
+| [src](#src-small-tools) | small command-line tools, one C source file and one man page each (table below) |
+| [autodemo](autodemo) | scripted, non-interactive demo recorder for GitHub READMEs |
+| [ergokeys](ergokeys) | measures how awkward keyboard shortcuts are to press |
+| [fzf](fzf) | the fuzzy finder of `src`, split into several files |
+| [gael](gael) | a small language where everything is a hygienic macro |
+| [netman](netman) | network and Bluetooth manager for Linux: command line and terminal UI |
+| [nnn](nnn) | local fork of the nnn file manager |
+| [notify](notify) | one message to every notification channel you enabled |
+| [qlogin](qlogin) | login program |
+| [vecindex](vecindex) | vector database in C89 for approximate nearest-neighbour search |
+| [unused](unused) | retired code, kept but not built |
+| qwiki | planned: a static wiki, inspired by Otter Wiki |
+| watchdog | planned: container updates, GPG and SSH keys |
+
+## src: small tools
+
+Things GNU coreutils already does well are deliberately not reimplemented here.
 
 | tool | what it does |
 |---|---|
@@ -14,16 +34,18 @@ already does well are deliberately not reimplemented here.
 | `man` | minimal manual-page viewer: finds the page under `$MANPATH` or the FHS paths, gunzips, renders the common troff macros as readable text |
 | `netcat` | minimal TCP pipe: `netcat HOST PORT` connects, `netcat -l PORT` listens for one connection, stdin/stdout both ways |
 | `snip` | command snippet manager with tags in the spirit of pet: `snip add -t git -d "undo" CMD`, pick with fzf, `<param=default>` placeholders, a shell key (Ctrl-X s) that pastes a snippet into the line you are typing |
-| `sudo` | doas-style privilege escalation: asks for your own password, runs the command; not installed setuid by `make install` |
+| `rm` | `rm` with a progress bar and time left for `-r` in a terminal; every other call is handed to `/usr/bin/rm`. Installed only by `make install-rm` |
 | `tgates` | ternary logic gates on the command line over balanced ternary {-1, 0, 1}: `neg`, `min`, `max`, `diff` |
 | `tree` | `tree(1)`-compatible directory listing, written from scratch and tested against the real `tree` |
 
 ## Build and test
 
 ```sh
+cd src
 make              # bin/<tool> for every tool; `make cloc` builds one
-make test         # tests/run, 57 checks (tree is compared with the real tree when installed)
-make install      # PREFIX=/usr/local: binaries and man pages
+make test         # tests/run and the per-tool scripts in tests/ (tree is compared with the real tree when installed)
+make install      # PREFIX=/usr/local: binaries and man pages (all but rm)
+make install-rm   # rm into ~/.local/bin
 ```
 
 C standard: `-std=gnu11 -D_GNU_SOURCE -U_FORTIFY_SOURCE` (see the Makefile). The tools share a
