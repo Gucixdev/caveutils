@@ -1,0 +1,299 @@
+#!/usr/bin/env -S python3 -I
+"""uitest - the interface on a screen: the Rust fzf and the original, given the same keys in private feet sessions,
+have to show the same cells (text, colours, attributes, cursor) and print the same result with the same exit code.
+
+    fzf/uitest [NAME...]            run all scenarios, or those whose name contains NAME
+    fzf/uitest --show BIN NAME      print the screens one program shows
+
+Env: RS_FZF (default target/release/fzf), GO_FZF (default /usr/bin/fzf), FEET (default the feet on PATH). The
+sessions have their sockets in a temporary directory, with an empty HOME; nothing of the running ones is touched.
+"""
+import os, re, shlex, shutil, subprocess, sys, tempfile, time, unicodedata
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RS = os.environ.get("RS_FZF", os.path.join(ROOT, "target/release/fzf"))
+GO = os.environ.get("GO_FZF", "/usr/bin/fzf")
+FEET = os.environ.get("FEET") or shutil.which("feet") or os.path.expanduser("~/.local/bin/feet")
+
+# What a terminal sends for the keys that are not typed as text; C-x and M-x are worked out.
+KEYS = {"Up": "\x1b[A", "Down": "\x1b[B", "Right": "\x1b[C", "Left": "\x1b[D", "Home": "\x1b[H", "End": "\x1b[F",
+        "PageUp": "\x1b[5~", "PageDown": "\x1b[6~", "DC": "\x1b[3~", "Enter": "\r", "Escape": "\x1b", "Tab": "\t",
+        "BTab": "\x1b[Z", "BSpace": "\x7f"}
+
+def key_bytes(name):
+    if name.startswith("C-") and len(name) == 3:
+        return chr(ord(name[2]) & 0x1f)
+    if name.startswith("M-"):
+        return "\x1b" + KEYS.get(name[2:], name[2:])
+    return KEYS[name]
+
+FRUIT = "apple\nbanana\ncherry\napricot\ngrape\n"
+MANY = "".join(f"item {i} of the list\n" for i in range(1, 201))
+PATHS = "src/components/menu.rs\nsrc/components/launcher.rs\nsrc/input.rs\nCargo.toml\ndocs/README.md\n"
+LONG = ("x" * 30 + " needle " + "y" * 90 + "\n" + "short\n" + "z" * 120 + " end\n"
+        + "a\tb\tc\ttabbed\n" + "中文字符测试 wide " * 8 + "\n")
+TABLE = "name size owner\nalpha 10 root\nbeta 200 user\ngamma 3 root\n"
+COLOR = ("\x1b[31mred\x1b[0m apple\n\x1b[1;32mgreen\x1b[m banana\n"
+         "\x1b[38;5;208morange\x1b[39m cherry\n\x1b[4;38;2;10;200;255mblue\x1b[0m plum\n")
+
+# name: (input, arguments, steps[, (columns, rows)]); a step is one list of keys, the screen is compared after each.
+# A key is a name out of KEYS, C-x or M-x; "=text" is typed as it is; "@WxH" resizes the screen.
+S = {
+    "start": (FRUIT, [], []),
+    "type": (FRUIT, [], [["=ap"], ["=r"], ["BSpace"], ["BSpace", "BSpace"], ["=zzz"]]),
+    "move": (FRUIT, [], [["Up"], ["Up"], ["Down"], ["C-k"], ["C-j"], ["C-p"], ["C-n"], ["Enter"]]),
+    "abort": (FRUIT, [], [["Escape"]]),
+    "ctrl-c": (FRUIT, [], [["C-c"]]),
+    "ctrl-g": (FRUIT, [], [["C-g"]]),
+    "no-match": (FRUIT, [], [["=qqq"], ["Enter"]]),
+    "reverse": (FRUIT, ["--reverse"], [["=a"], ["Down"], ["Down"], ["Enter"]]),
+    "reverse-list": (FRUIT, ["--layout=reverse-list"], [["Down"], ["=e"], ["Enter"]]),
+    "multi": (FRUIT, ["--multi"], [["Tab"], ["Tab"], ["BTab"], ["=ap"], ["Tab"], ["Enter"]]),
+    "multi-max": (FRUIT, ["--multi=2"], [["Tab", "Tab", "Tab"], ["Enter"]]),
+    "many": (MANY, [], [["Up", "Up", "Up"], ["PageUp"], ["PageUp"], ["PageDown"], ["=item 19"], ["Up", "Up"]]),
+    "many-reverse": (MANY, ["--reverse"], [["Down"] * 25, ["PageDown"], ["Up"] * 12, ["PageUp", "PageUp"]]),
+    "long": (LONG, [], [["=needle"], ["C-u"], ["=end"], ["C-u"], ["=tabbed"], ["C-u"], ["=wide"]]),
+    "keep-right": (PATHS + "q" * 100 + "/last\n", ["--keep-right"], [["=rs"]]),
+    "no-hscroll": (LONG, ["--no-hscroll"], [["=end"]]),
+    "edit": (FRUIT, ["--query=one two-three four"],
+             [["C-a"], ["M-f"], ["C-e"], ["M-b"], ["C-w"], ["Left", "Left"], ["C-b", "C-f"], ["C-u"], ["C-y"], ["C-a", "M-d"],
+              ["C-k"], ["=abc"], ["Home", "DC"], ["End", "M-BSpace"]]),
+    "query-long": (FRUIT, [], [["=" + "w" * 100], ["C-a"]]),
+    "header": (TABLE, ["--header=Files here\nsecond line", "--header-lines=1"], [["=a"], ["Up"]]),
+    "header-reverse": (TABLE, ["--reverse", "--header=Files", "--header-lines=1"], [["=a"]]),
+    "header-reverse-list": (TABLE, ["--layout=reverse-list", "--header=Files", "--header-lines=1"], [["=a"]]),
+    "header-first": (TABLE, ["--reverse", "--header=Files", "--header-first"], []),
+    "footer": (FRUIT, ["--footer=the foot"], [["=a"]]),
+    "footer-plain": (FRUIT, ["--reverse", "--footer=the foot", "--footer-border=none"], []),
+    "prompt": (FRUIT, ["--prompt=pick> ", "--pointer=>>", "--marker=*", "--multi"], [["Tab"], ["=a"]]),
+    "ghost": (FRUIT, ["--ghost=type here"], [["=a"]]),
+    "info-inline": (FRUIT, ["--info=inline"], [["=a"], ["=zzz"]]),
+    "info-inline-multi": (FRUIT, ["--info=inline", "--multi", "--reverse"], [["Tab"], ["=a"]]),
+    "info-hidden": (FRUIT, ["--info=hidden"], [["=a"]]),
+    "info-right": (FRUIT, ["--info=right"], [["=a"]]),
+    "info-inline-right": (FRUIT, ["--info=inline-right"], [["=a"]]),
+    "no-input": (FRUIT, ["--no-input"], [["Down"], ["Up", "Up"], ["Enter"]]),
+    "cycle": (FRUIT, ["--cycle"], [["Down"], ["Up"], ["Up"]]),
+    "query": (FRUIT, ["--query=ap", "--print-query"], [["Enter"]]),
+    "print-query-abort": (FRUIT, ["--print-query", "--query=an"], [["Escape"]]),
+    "expect": (FRUIT, ["--expect=ctrl-t,f2"], [["Up"], ["C-t"]]),
+    "expect-enter": (FRUIT, ["--expect=ctrl-t"], [["Enter"]]),
+    "select-1": (FRUIT, ["--select-1", "--query=cher"], []),
+    "exit-0": (FRUIT, ["--exit-0", "--query=qqqq"], []),
+    "select-1-many": (FRUIT, ["--select-1", "--query=ap"], [["Enter"]]),
+    "print0": (FRUIT, ["--multi", "--print0"], [["Tab", "Tab", "Enter"]]),
+    "accept-nth": (TABLE, ["--accept-nth=1"], [["Up", "Enter"]]),
+    "with-nth": (TABLE, ["--with-nth=3,1"], [["=root"], ["Enter"]]),
+    "nth": (TABLE, ["--nth=3"], [["=root"]]),
+    "exact": (PATHS, ["-e"], [["=mpon"]]),
+    "no-sort": (PATHS, ["--no-sort"], [["=rs"]]),
+    "tac": (FRUIT, ["--tac"], [["=a"]]),
+    "paths": (PATHS, ["--scheme=path"], [["=cmr"], ["C-u"], ["=src !menu"]]),
+    "ansi": (COLOR, ["--ansi"], [["=e"], ["Up"], ["Enter"]]),
+    "ansi-off": (COLOR, [], [["=e"]]),
+    "no-color": (FRUIT, ["--no-color", "--multi"], [["Tab"], ["=a"]]),
+    "color-bw": (FRUIT, ["--color=bw", "--multi"], [["Tab"], ["=a"]]),
+    "color-16": (FRUIT, ["--color=16"], [["=a"]]),
+    "color-light": (FRUIT, ["--color=light"], [["=a"]]),
+    "color-spec": (FRUIT, ["--color=fg:#d0d0d0,bg:235,hl:red:underline,fg+:15,bg+:blue,prompt:2,pointer:5,info:italic:3"], [["=a"]]),
+    "highlight-line": (FRUIT, ["--highlight-line"], [["=a"]]),
+    "height": (FRUIT, ["--height=8"], [["=a"], ["Enter"]]),
+    "height-percent": (MANY, ["--height=40%"], [["Up"], ["Escape"]]),
+    "height-fit": (FRUIT, ["--height=~50%", "--reverse"], [["=a"], ["Enter"]]),
+    "unicode-off": (FRUIT, ["--no-unicode", "--multi"], [["Tab"]]),
+    "small": (MANY, [], [["Up"] * 6], (20, 6)),
+    "resize": (MANY, [], [["Up"] * 15, ["@50x10"], ["@90x30"]]),
+}
+
+class Terminals:
+    def __init__(self):
+        self.dir = tempfile.mkdtemp(prefix="fzfui-")
+        for part in ("run", "state", "config"):
+            os.mkdir(os.path.join(self.dir, part), 0o700)
+        self.env = {"HOME": self.dir, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color", "SHELL": "/bin/sh",
+                    "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "XDG_RUNTIME_DIR": os.path.join(self.dir, "run"),
+                    "XDG_STATE_HOME": os.path.join(self.dir, "state"),
+                    "XDG_CONFIG_HOME": os.path.join(self.dir, "config")}
+        self.open = set()
+        self.n = 0
+    def feet(self, *args):
+        done = subprocess.run([FEET, *args], env=self.env, cwd=self.dir, capture_output=True)
+        if done.returncode:
+            raise RuntimeError(f"feet {' '.join(args)}: {done.stderr.decode(errors='replace').strip()}")
+        return done.stdout.decode(errors="replace")
+    def start(self, session, width, height, script):
+        self.feet("start", session, "--size", f"{width}x{height}", "--no-persist", "--", "/bin/sh", script)
+        self.open.add(session)
+    def kill(self, session):
+        self.feet("kill", session)
+        self.open.discard(session)
+    def close(self):
+        for session in list(self.open):
+            self.kill(session)
+        shutil.rmtree(self.dir)
+
+def cells(capture, width, height):
+    """The screen of `feet capture --ansi` as rows of (character, style); what cannot be seen on a blank is dropped."""
+    rows = []
+    fg, bg, attr = None, None, set()
+    for line in capture.split("\n")[:height]:
+        row = []
+        for token in re.findall(r"\x1b\[[0-9;:]*m|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[\x0e\x0f]|.", line):
+            if token.startswith("\x1b["):
+                codes = [int(c) if c else 0 for c in re.split("[;:]", token[2:-1])]
+                i = 0
+                while i < len(codes):
+                    c = codes[i]
+                    if c == 0: fg, bg, attr = None, None, set()
+                    elif c in (1, 2, 3, 4, 5, 7, 9): attr = attr | {c}
+                    elif c == 22: attr = attr - {1, 2}
+                    elif c in (23, 24, 25, 27, 29): attr = attr - {c - 20}
+                    elif 30 <= c <= 37: fg = c - 30
+                    elif 90 <= c <= 97: fg = c - 82
+                    elif 40 <= c <= 47: bg = c - 40
+                    elif 100 <= c <= 107: bg = c - 92
+                    elif c == 39: fg = None
+                    elif c == 49: bg = None
+                    elif c in (38, 48):
+                        value = codes[i + 2] if codes[i + 1] == 5 else tuple(codes[i + 2:i + 5])
+                        i += 2 if codes[i + 1] == 5 else 4
+                        if c == 38: fg = value
+                        else: bg = value
+                    i += 1
+                continue
+            if token.startswith("\x1b") or token in "\x0e\x0f":
+                continue
+            if token == " " and not attr & {4, 7, 9}:
+                row.append((" ", (None, bg, ())))
+            else:
+                row.append((token, (fg, bg, tuple(sorted(attr)))))
+            if unicodedata.east_asian_width(token) in "WF":
+                row.append(("", row[-1][1]))
+        row += [(" ", (None, None, ()))] * (width - len(row))
+        rows.append(row[:width])
+    rows += [[(" ", (None, None, ()))] * width] * (height - len(rows))
+    return rows
+
+def text(rows):
+    return ["".join(c for c, _ in r).rstrip() for r in rows]
+
+def run(terminals, binary, name):
+    """Plays one scenario and returns the states: the screen after the start and after every step, then the result."""
+    data, args, steps, *size = S[name]
+    width, height = size[0] if size else (60, 14)
+    terminals.n += 1
+    d = os.path.join(terminals.dir, f"run{terminals.n}")
+    os.mkdir(d)
+    with open(os.path.join(d, "in"), "w") as f:
+        f.write(data)
+    command = " ".join(shlex.quote(a) for a in [binary, *args])
+    with open(os.path.join(d, "sh"), "w") as f:
+        # two lines above, so that --height has something to leave on the screen
+        f.write(f"cd {shlex.quote(d)}\necho before one; echo before two\n"
+                f"{command} < in > out 2> err\necho $? > code.new; mv code.new code\nexec sleep 600\n")
+    session = f"s{terminals.n}"
+    terminals.start(session, width, height, os.path.join(d, "sh"))
+    code = os.path.join(d, "code")
+
+    def snapshot():
+        screen = terminals.feet("capture", "-s", session, "--ansi")
+        cursor = terminals.feet("cursor", "-s", session).strip()
+        return screen, cursor, os.path.exists(code)
+
+    def settle():
+        start = changed = time.monotonic()
+        last = snapshot()
+        while True:
+            time.sleep(0.03)
+            now, seen = time.monotonic(), snapshot()
+            if seen != last:
+                last, changed = seen, now
+            # something besides the two lines printed before has to be there, or the program has ended
+            plain = re.sub(r"\x1b\[[0-9;]*m", "", seen[0]).split("\n")
+            drawn = seen[2] or any(l.strip() and l not in ("before one", "before two") for l in plain)
+            if (drawn and now - changed > 0.25 and now - start > 0.3) or now - start > 5:
+                return seen
+
+    states = []
+    for step in [None, *steps]:
+        if step is not None:
+            if os.path.exists(code):
+                states.append(("ended before its keys", None))
+                break
+            for key in step:
+                if key.startswith("@"):
+                    width, height = (int(v) for v in key[1:].split("x"))
+                    terminals.feet("resize", "-s", session, f"{width}x{height}")
+                else:
+                    typed = key[1:] if key.startswith("=") else key_bytes(key)
+                    terminals.feet("send", "-s", session, "--", typed)
+                time.sleep(0.02)
+        screen, cursor, ended = settle()
+        rows = cells(screen, width, height)
+        # where the cursor is matters only while it is shown
+        states.append((rows, None if ended or cursor.endswith("hidden") else cursor))
+    read = lambda n: open(os.path.join(d, n), "rb").read() if os.path.exists(os.path.join(d, n)) else None
+    result = (read("code"), read("out"), read("err") if read("code") == b"2\n" else None)
+    terminals.kill(session)
+    return states, result
+
+def explain(name, ours, theirs):
+    """The first difference between two runs, or None."""
+    steps = [None, *S[name][2]]
+    for i, (a, b) in enumerate(zip(ours[0], theirs[0])):
+        at = f"after step {i} {steps[i]!r}" if i else "at the start"
+        if isinstance(a[0], str) or isinstance(b[0], str):
+            if a != b:
+                return f"{at}: ours {a[0] if isinstance(a[0], str) else 'still runs'}, theirs {b[0] if isinstance(b[0], str) else 'still runs'}"
+            continue
+        ta, tb = text(a[0]), text(b[0])
+        if ta != tb:
+            lines = [f"{at}: text"] + [f"  {n:2} ours   |{x}\n     theirs |{y}" for n, (x, y) in enumerate(zip(ta, tb)) if x != y]
+            return "\n".join(lines[:9])
+        if a[0] != b[0]:
+            found = [f"  row {y} col {x} {p[0]!r}: ours {p[1]} theirs {q[1]}" for y, (r, s) in enumerate(zip(a[0], b[0]))
+                     for x, (p, q) in enumerate(zip(r, s)) if p != q]
+            return "\n".join([f"{at}: style, {len(found)} cells"] + found[:8])
+        if a[1] != b[1]:
+            return f"{at}: cursor ours {a[1]} theirs {b[1]}"
+    if len(ours[0]) != len(theirs[0]):
+        return f"{len(ours[0])} states against {len(theirs[0])}"
+    if ours[1] != theirs[1]:
+        return f"result: ours code/out/err {ours[1]!r}\n        theirs {theirs[1]!r}"
+    return None
+
+def compare(name):
+    terminals = Terminals()
+    try:
+        theirs = run(terminals, GO, name)
+        return name, explain(name, run(terminals, RS, name), theirs)
+    finally:
+        terminals.close()
+
+def main():
+    if sys.argv[1:2] == ["--show"]:
+        binary, name = sys.argv[2], sys.argv[3]
+        terminals = Terminals()
+        try:
+            states, result = run(terminals, {"rs": RS, "go": GO}.get(binary, binary), name)
+            for i, (rows, cursor) in enumerate(states):
+                print(f"--- {name} state {i} {([None, *S[name][2]])[i] or ''} cursor {cursor}")
+                print(rows if isinstance(rows, str) else "\n".join(text(rows)))
+            print("--- code, out, err:", result)
+        finally:
+            terminals.close()
+        return 0
+    names = [n for n in S if not sys.argv[1:] or any(w in n for w in sys.argv[1:])]
+    failed = 0
+    # most of the time is waiting for screens to come to rest, so several scenarios go at once
+    with ThreadPoolExecutor(6) as pool:
+        for name, why in pool.map(compare, names):
+            if why:
+                failed += 1
+                print(f"FAIL {name}\n{why}", flush=True)
+    print(f"uitest: {len(names) - failed}/{len(names)} scenarios the same as {GO}")
+    return 1 if failed or not names else 0
+
+if __name__ == "__main__":
+    sys.exit(main())
