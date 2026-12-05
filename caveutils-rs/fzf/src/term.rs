@@ -35,6 +35,7 @@ const POLLIN: i16 = 1;
 const TCSANOW: c_int = 0;
 const SIGHUP: c_int = 1;
 const SIGINT: c_int = 2;
+const SIGKILL: c_int = 9;
 const SIGTERM: c_int = 15;
 const SIGWINCH: c_int = 28;
 
@@ -45,6 +46,7 @@ unsafe extern "C" {
     fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
     fn poll(fds: *mut PollFd, count: c_ulong, timeout: c_int) -> c_int;
     fn signal(number: c_int, handler: usize) -> usize;
+    fn kill(process: c_int, number: c_int) -> c_int;
     fn write(fd: c_int, bytes: *const c_void, count: usize) -> isize;
 }
 
@@ -75,6 +77,14 @@ pub fn resized() -> bool {
 /// Whether the process was told to end.
 pub fn stopped() -> bool {
     STOPPED.load(Ordering::Relaxed)
+}
+
+/// Kills a command started in a process group of its own, with everything it started.
+pub fn kill_group(leader: u32) {
+    // SAFETY: kill takes no pointers; a negative number names the group of a child not yet waited for.
+    unsafe {
+        kill(-(leader as c_int), SIGKILL);
+    }
 }
 
 /// Whether a read would not block, within so many milliseconds.

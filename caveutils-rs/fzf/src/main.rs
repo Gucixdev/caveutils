@@ -9,6 +9,9 @@ mod matcher;
 mod normtab;
 mod opts;
 mod pattern;
+mod placeholder;
+mod preview;
+mod runner;
 mod scan;
 mod screen;
 mod search;
@@ -16,6 +19,7 @@ mod term;
 mod theme;
 mod ui;
 mod width;
+mod window;
 
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;

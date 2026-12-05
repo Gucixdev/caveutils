@@ -23,7 +23,7 @@ fn decode(bytes: &[u8]) -> Vec<char> {
 }
 
 /// The fields of a line, as ranges of characters. They partition the line; each keeps its trailing delimiter.
-fn tokenize<S: Sym>(bytes: &[u8], chars: &[S], delim: &Delim) -> Vec<Range<usize>> {
+pub fn tokenize<S: Sym>(bytes: &[u8], chars: &[S], delim: &Delim) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     match delim {
         // like awk: runs of blanks separate fields and stay at the end of the field before them
@@ -71,7 +71,7 @@ fn tokenize<S: Sym>(bytes: &[u8], chars: &[S], delim: &Delim) -> Vec<Range<usize
 }
 
 /// One merged range of characters per requested field.
-fn transform(tokens: &[Range<usize>], fields: &[Field]) -> Vec<Range<usize>> {
+pub fn transform(tokens: &[Range<usize>], fields: &[Field]) -> Vec<Range<usize>> {
     let n = tokens.len() as i64;
     let from_end = |k: i64| if k < 0 { k + n + 1 } else { k };
     fields

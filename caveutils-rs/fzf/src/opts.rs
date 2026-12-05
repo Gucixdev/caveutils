@@ -7,6 +7,8 @@ use std::os::unix::ffi::OsStringExt;
 use crate::algo::Scheme;
 use crate::keys::{self, Key};
 use crate::theme::Theme;
+use crate::width::width;
+use crate::window::{self, PreviewWindow, Shape};
 
 pub const VERSION: &str = "0.74.4-rs (fzf-compatible)";
 
@@ -100,6 +102,11 @@ pub struct Opts {
     pub gutter: Option<String>,
     pub ellipsis: Option<String>,
     pub scrollbar: Option<String>,
+    /// The command of `--preview`.
+    pub preview: Option<String>,
+    pub preview_window: PreviewWindow,
+    /// `--with-shell`: the program that runs commands, with its arguments.
+    pub with_shell: Option<String>,
     pub separator: Option<String>,
     pub header: Option<Vec<u8>>,
     pub header_lines: usize,
@@ -154,9 +161,10 @@ Interface: -q/--query -1/--select-1 -0/--exit-0 --sync -m/--multi[=N] --cycle --
            --separator --scrollbar --header --header-lines --header-first --footer --footer-border=line|none --no-input
            --color --no-color --highlight-line --no-bold --no-unicode --tabstop --keep-right --no-hscroll --hscroll-off
            --scroll-off
+Preview:   --preview --preview-window --preview-border --no-preview --with-shell
 Other:     -f/--filter --print-query --accept-nth --read0 --print0 --ansi
 
-Not ported yet: --preview --bind --border and the other frames, --margin --padding --wrap --track --history --listen";
+Not ported yet: --preview-label --bind --border and the other frames, --margin --padding --wrap --track --history --listen";
 
 #[derive(Clone, Copy)]
 enum Arg {
@@ -181,7 +189,7 @@ const INTERFACE: &[(&str, char, Arg)] = &[
     ("header-lines", '\0', Arg::One), ("header-first", '\0', Arg::None), ("footer", '\0', Arg::One), ("no-input", '\0', Arg::None),
     ("color", '\0', Arg::One), ("black", '\0', Arg::None), ("highlight-line", '\0', Arg::None), ("wrap", '\0', Arg::None),
     ("gap", '\0', Arg::Maybe), ("history", '\0', Arg::One), ("history-size", '\0', Arg::One), ("preview", '\0', Arg::One),
-    ("preview-window", '\0', Arg::One), ("preview-label", '\0', Arg::One), ("bind", '\0', Arg::One), ("hints", '\0', Arg::Maybe),
+    ("preview-window", '\0', Arg::One), ("preview-label", '\0', Arg::One), ("preview-border", '\0', Arg::Maybe), ("bind", '\0', Arg::One), ("hints", '\0', Arg::Maybe),
     ("unicode", '\0', Arg::None), ("listen", '\0', Arg::Maybe), ("with-shell", '\0', Arg::One), ("bold", '\0', Arg::None),
     ("scrollbar", '\0', Arg::Maybe), ("separator", '\0', Arg::One), ("ghost", '\0', Arg::One), ("style", '\0', Arg::One),
     ("tmux", '\0', Arg::Maybe), ("walker", '\0', Arg::One), ("walker-root", '\0', Arg::One), ("walker-skip", '\0', Arg::One),
@@ -198,7 +206,7 @@ const SEARCH: &[(&str, char, Arg)] = &[
     ("print0", '\0', Arg::None), ("ansi", '\0', Arg::None), ("help", 'h', Arg::None), ("version", '\0', Arg::None),
 ];
 
-fn field(s: &str) -> Option<Field> {
+pub fn field(s: &str) -> Option<Field> {
     let number = |s: &str| s.parse::<i64>().ok().filter(|&n| n != 0);
     let Some((a, b)) = s.split_once("..") else {
         let n = number(s)?;
@@ -340,6 +348,9 @@ impl Opts {
             gutter: None,
             ellipsis: None,
             scrollbar: None,
+            preview: None,
+            preview_window: PreviewWindow::default(),
+            with_shell: None,
             separator: None,
             header: None,
             header_lines: 0,
@@ -475,7 +486,9 @@ impl Opts {
             "ellipsis" => self.ellipsis = Some(text.into_owned()),
             "ghost" => self.ghost = if negated { String::new() } else { text.into_owned() },
             "scrollbar" if negated => self.scrollbar = Some(String::new()),
-            "scrollbar" => self.scrollbar = (!value.is_empty()).then(|| text.chars().take(1).collect()),
+            "scrollbar" if text.chars().count() > 2 => return Err("--scrollbar should be given one or two characters".into()),
+            "scrollbar" if text.chars().any(|c| width(c) != 1) => return Err("scrollbar display width should be 1".into()),
+            "scrollbar" => self.scrollbar = (!value.is_empty()).then(|| text.into_owned()),
             "separator" if negated => self.separator = Some(String::new()),
             "separator" => self.separator = Some(text.into_owned()),
             "header" => self.header = (!negated).then(|| value.to_vec()),
@@ -504,7 +517,16 @@ impl Opts {
             "margin" => self.refuse("margin", !negated && value != b"0"),
             "padding" => self.refuse("padding", !negated && value != b"0"),
             "style" => self.refuse("style", !negated && value != b"default"),
-            "preview" => self.refuse("preview", !negated && !value.is_empty()),
+            "preview" => self.preview = (!negated && !value.is_empty()).then(|| text.into_owned()),
+            "no-preview" => self.preview = None,
+            "preview-window" if !negated => self.preview_window.parse(&text)?,
+            "preview-border" if negated => self.preview_window.set_shape(Shape::None),
+            "preview-border" => {
+                let shape = window::shape(&text).ok_or_else(|| format!("invalid border style: {text}"))?;
+                self.preview_window.set_shape(shape);
+            }
+            "preview-label" => self.refuse("preview-label", !negated && !value.is_empty()),
+            "with-shell" => self.with_shell = (!negated && !value.is_empty()).then(|| text.into_owned()),
             "disabled" => self.refuse("disabled", !negated),
             "track" => self.refuse("track", !negated),
             "id-nth" => self.refuse("id-nth", !negated),
@@ -524,6 +546,23 @@ impl Opts {
             _ => {}
         }
         Ok(())
+    }
+
+    /// The character of the thumb of the list's scrollbar; nothing without a scrollbar.
+    pub fn list_scrollbar(&self) -> String {
+        self.thumb(0)
+    }
+
+    /// That of the preview's, which `--scrollbar` may give as a second character.
+    pub fn preview_scrollbar(&self) -> String {
+        self.thumb(1)
+    }
+
+    fn thumb(&self, n: usize) -> String {
+        match &self.scrollbar {
+            None => if self.unicode { "│" } else { "|" }.into(),
+            Some(given) => given.chars().nth(n).or_else(|| given.chars().next()).map(String::from).unwrap_or_default(),
+        }
     }
 
     fn refuse(&mut self, name: &'static str, asked: bool) {

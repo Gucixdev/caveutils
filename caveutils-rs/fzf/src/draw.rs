@@ -1,12 +1,14 @@
-//! The picture of the interface, from the state of `ui`. Ported from `fzf/draw.c`, without frames and previews.
+//! The picture of the interface, from the state of `ui`. Ported from `fzf/draw.c`, without frames; the preview is
+//! drawn by `preview`.
 
 use crate::ansi::{self, Span};
-use crate::opts::{Info, Layout};
+use crate::opts::{Info, Layout, Opts};
 use crate::pattern::{Pattern, Work};
 use crate::screen::Screen;
 use crate::theme::{BOLD, Slot, Style, Theme};
 use crate::ui::Ui;
 use crate::width::{text_width, width};
+use crate::window::{self, Placed, Position, Rect};
 
 /// Where the list was drawn last.
 #[derive(Default, Clone, Copy)]
@@ -47,8 +49,7 @@ fn lines_of(text: &Option<Vec<u8>>) -> Vec<&[u8]> {
 }
 
 /// The rows each part wants; the list gets what is left.
-fn wanted(ui: &Ui, part: Part) -> usize {
-    let o = &ui.opts;
+fn wanted(o: &Opts, part: Part) -> usize {
     match part {
         Part::Footer => lines_of(&o.footer).len(),
         Part::FooterRule => usize::from(o.footer.is_some() && o.footer_rule),
@@ -61,17 +62,17 @@ fn wanted(ui: &Ui, part: Part) -> usize {
 }
 
 /// The parts from the top of the screen down.
-fn order(ui: &Ui) -> Vec<Part> {
+fn order(o: &Opts) -> Vec<Part> {
     use Part::*;
-    let first = ui.opts.header_first;
-    let mut parts = match ui.opts.layout {
+    let first = o.header_first;
+    let mut parts = match o.layout {
         Layout::Default => vec![Footer, FooterRule, List, HeaderLines, Header, Info, Input],
         Layout::Reverse => vec![Input, Info, Header, HeaderLines, List, FooterRule, Footer],
         Layout::ReverseList => vec![Footer, FooterRule, HeaderLines, List, Header, Info, Input],
     };
     if first {
         parts.retain(|p| !matches!(p, Header));
-        if ui.opts.layout == Layout::Reverse {
+        if o.layout == Layout::Reverse {
             parts.insert(0, Header);
         } else {
             parts.push(Header);
@@ -82,18 +83,49 @@ fn order(ui: &Ui) -> Vec<Part> {
 
 /// The rows `--height` takes on a terminal of so many rows.
 pub fn height(ui: &Ui, terminal: usize) -> usize {
-    let Some(h) = ui.opts.height else { return terminal };
-    let others: usize = order(ui).into_iter().map(|p| wanted(ui, p)).sum();
+    let o = &ui.opts;
+    let Some(h) = o.height else { return terminal };
+    let others: usize = order(o).into_iter().map(|p| wanted(o, p)).sum();
     let share = |v: usize| if h.percent { terminal * v / 100 } else { v };
     let mut rows = if h.short_of { terminal.saturating_sub(share(h.value)) } else { share(h.value) };
     if h.percent {
-        let (least, of_list) = ui.opts.min_height;
+        let (least, of_list) = o.min_height;
         rows = rows.max(if of_list { least + others } else { least });
     }
+    let preview = o.preview.as_ref().map(|_| &o.preview_window);
+    // room for the prompt, a line, and a preview above or below
+    let mut least = 3;
+    if let Some(p) = preview.filter(|p| p.above_or_below()) {
+        least += 1 + p.border_rows();
+    }
+    if wanted(o, Part::Info) == 0 {
+        least -= 1;
+    }
+    rows = rows.max(least);
     if h.fit {
         rows = rows.min(others + ui.total);
+        if let Some(p) = preview.filter(|p| p.visible()) {
+            let bordered = 1 + p.border_rows();
+            rows = if !p.above_or_below() {
+                rows.max(bordered)
+            } else if p.percent {
+                (rows + bordered).max((rows as f64 * 100.0 / (100 - p.size) as f64) as usize)
+            } else {
+                rows.saturating_add(p.size).saturating_add(p.border_rows())
+            };
+        }
+        rows = rows.max(3);
     }
-    rows.max(3).min(terminal)
+    rows.min(terminal)
+}
+
+/// Shares a screen between the list with its prompt and the preview.
+pub fn areas(o: &Opts, width: usize, height: usize) -> (Rect, Option<Placed<'_>>) {
+    if o.preview.is_none() {
+        return (Rect { x: 0, y: 0, width, height }, None);
+    }
+    let input = wanted(o, Part::Info) + wanted(o, Part::Input);
+    window::place(&o.preview_window, width, height, input, !o.preview_scrollbar().is_empty())
 }
 
 #[derive(Clone, Copy)]
@@ -152,8 +184,8 @@ struct Cut<'a> {
     style: Style,
 }
 
-/// Draws a line into `room` columns, cut at either end with an ellipsis when it does not fit.
-fn line(screen: &mut Screen, x: usize, y: usize, room: usize, glyphs: &[Glyph], total: usize, cut: &Cut) {
+/// Draws a line into `room` columns, cut at either end with an ellipsis when it does not fit. Returns the columns used.
+fn line(screen: &mut Screen, x: usize, y: usize, room: usize, glyphs: &[Glyph], total: usize, cut: &Cut) -> usize {
     let end = x + room;
     let (mut from, mut to) = (0, glyphs.len());
     let (mut left, mut right) = (false, false);
@@ -201,8 +233,9 @@ fn line(screen: &mut Screen, x: usize, y: usize, room: usize, glyphs: &[Glyph], 
         cx += screen.put(cx, y, g.ch, g.style, end);
     }
     if right {
-        screen.text(cx, y, cut.ellipsis, cut.style, end.saturating_sub(cx));
+        cx += screen.text(cx, y, cut.ellipsis, cut.style, end.saturating_sub(cx));
     }
+    cx - x
 }
 
 /// The strings and widths that stay the same for a whole picture.
@@ -215,6 +248,8 @@ struct Look<'t> {
     ellipsis: String,
     indent: usize,
     pointer_width: usize,
+    /// The columns kept free right of the prompt.
+    bar: usize,
 }
 
 impl Look<'_> {
@@ -246,7 +281,10 @@ pub fn draw(ui: &mut Ui) -> Option<(usize, usize)> {
     let marker = pick(&opts.marker, "┃", ">");
     let pointer_width = text_width(&pointer);
     let normal = theme[Slot::Normal];
+    let (area, placed) = areas(&opts, ui.screen.width, ui.screen.height);
+    let bar = !opts.list_scrollbar().is_empty() || placed.is_some_and(|p| p.window.position == Position::Right);
     let look = Look {
+        bar: usize::from(bar),
         theme: &theme,
         plain: normal,
         indent: pointer_width + text_width(&marker),
@@ -257,20 +295,24 @@ pub fn draw(ui: &mut Ui) -> Option<(usize, usize)> {
         marker,
     };
 
-    let (w, h) = (ui.screen.width, ui.screen.height);
-    for y in 0..h {
-        ui.screen.fill(0, y, w, look.plain);
+    for y in 0..ui.screen.height {
+        ui.screen.fill(0, y, ui.screen.width, look.plain);
     }
+    ui.screen.view(area);
+    let (w, h) = (ui.screen.width, ui.screen.height);
 
     // share out the rows; when they are too few the headers give way first
-    let parts = order(ui);
-    let mut sizes: Vec<usize> = parts.iter().map(|&p| wanted(ui, p)).collect();
+    let parts = order(&opts);
+    let mut sizes: Vec<usize> = parts.iter().map(|&p| wanted(&opts, p)).collect();
     let mut excess = sizes.iter().sum::<usize>().saturating_sub(h);
-    for (part, size) in parts.iter().zip(&mut sizes) {
-        if matches!(part, Part::Header | Part::HeaderLines) {
-            let cut = excess.min(*size);
-            *size -= cut;
-            excess -= cut;
+    // then the counts, so that the prompt stays
+    for headers in [true, false] {
+        for (part, size) in parts.iter().zip(&mut sizes) {
+            if if headers { matches!(part, Part::Header | Part::HeaderLines) } else { matches!(part, Part::Info) } {
+                let cut = excess.min(*size);
+                *size -= cut;
+                excess -= cut;
+            }
         }
     }
     let rest = h.saturating_sub(sizes.iter().sum());
@@ -319,7 +361,11 @@ pub fn draw(ui: &mut Ui) -> Option<(usize, usize)> {
         }
         y += size;
     }
-    cursor
+    ui.screen.whole();
+    if let (Some(placed), Some(preview)) = (&placed, &ui.preview) {
+        preview.draw(&mut ui.screen, placed, &opts, &theme);
+    }
+    cursor.map(|(x, y)| (area.x + x, area.y + y))
 }
 
 /// A line of a header or the footer, indented like the lines of the list.
@@ -408,12 +454,12 @@ fn list(ui: &mut Ui, look: &Look, pattern: &Pattern, y: usize, rows: usize) {
         line(&mut ui.screen, look.indent, row, room, &cells, total, &cut);
     }
 
-    let bar = opts.scrollbar.clone().unwrap_or_else(|| if opts.unicode { "│".into() } else { "|".into() });
+    let bar = opts.list_scrollbar();
     if found > rows && !bar.is_empty() {
         let thumb = (rows * rows / found).max(1);
         let at = (rows - thumb) * ui.top / (found - rows);
         for n in at..at + thumb {
-            ui.screen.text(width - 1, ui.list.row(n), &bar, look.of(Slot::Scrollbar), 1);
+            ui.screen.text(width.saturating_sub(1), ui.list.row(n), &bar, look.of(Slot::Scrollbar), 1);
         }
     }
 }
@@ -430,11 +476,25 @@ fn counts(ui: &Ui) -> String {
     text
 }
 
-fn spinner(ui: &Ui) -> &'static str {
+/// The counts in at most `room` columns, with dots where they are cut.
+fn fitted(mut text: String, room: usize) -> String {
+    if text.len() > room {
+        text.truncate(room.saturating_sub(2));
+        text += &".."[..room.min(2)];
+    }
+    text
+}
+
+/// The pictures of the spinner, in turn.
+pub fn frames(unicode: bool) -> &'static [&'static str] {
     const DOTS: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
     const BARS: [&str; 4] = ["|", "/", "-", "\\"];
-    let tick = (ui.started.elapsed().as_millis() / 100) as usize;
-    if ui.opts.unicode { DOTS[tick % DOTS.len()] } else { BARS[tick % BARS.len()] }
+    if unicode { &DOTS } else { &BARS }
+}
+
+fn spinner(ui: &Ui) -> &'static str {
+    let frames = frames(ui.opts.unicode);
+    frames[(ui.started.elapsed().as_millis() / 100) as usize % frames.len()]
 }
 
 /// The line of its own that the counts, or only the separator, are on.
@@ -447,6 +507,7 @@ fn info(ui: &mut Ui, look: &Look, y: usize) {
     match ui.opts.info {
         Info::Hidden | Info::InlineRight => repeat(&mut ui.screen, 0, w.saturating_sub(1), y, &rule, separator),
         Info::Right => {
+            let text = fitted(text, w.saturating_sub(1));
             let start = w.saturating_sub(text.len() + 2);
             repeat(&mut ui.screen, 0, start, y, &rule, separator);
             ui.screen.text(start + 1, y, &text, style, w);
@@ -456,7 +517,7 @@ fn info(ui: &mut Ui, look: &Look, y: usize) {
                 let s = spinner(ui);
                 ui.screen.text(0, y, s, look.of(Slot::Spinner), w);
             }
-            let used = ui.screen.text(2, y, &text, style, w.saturating_sub(2));
+            let used = ui.screen.text(2, y, &fitted(text, w.saturating_sub(3)), style, w.saturating_sub(2));
             repeat(&mut ui.screen, 2 + used + 1, w.saturating_sub(1), y, &rule, separator);
         }
     }
@@ -468,13 +529,16 @@ fn input(ui: &mut Ui, look: &Look, y: usize) -> Option<(usize, usize)> {
     let w = ui.screen.width;
     let prompt = look.of(Slot::Prompt);
     let blank = Style { attr: prompt.attr & !BOLD, ..prompt };
-    let mut x = 0;
-    for c in opts.prompt.chars().filter(|c| !c.is_control()) {
-        x += ui.screen.put(x, y, c, if c == ' ' { blank } else { prompt }, w);
+    let mut cells = Vec::new();
+    let (start, _) = glyphs(opts.prompt.as_bytes(), &[], &[], prompt, prompt, opts.tabstop, usize::MAX, &mut cells);
+    for g in cells.iter_mut().filter(|g| g.ch == ' ') {
+        g.style = blank;
     }
-    let start = x;
+    let cut = Cut { ellipsis: &look.ellipsis, want: 0, keep_right: opts.keep_right, margin: 0, style: prompt };
+    // the query follows what is left of a prompt that was cut, the cursor and the room go by the whole prompt
+    let after = line(&mut ui.screen, 0, y, w.saturating_sub(1 + look.bar), &cells, start, &cut);
     let style = look.of(Slot::Query);
-    let room = w.saturating_sub(start + 1);
+    let room = w.saturating_sub(start + 1).max(1);
     // a long query stays where it is while the cursor is on the screen with at least half of what could be before it
     let mut before: usize = ui.query[..ui.cursor].iter().map(|&c| width(c)).sum();
     let mut least = 0;
@@ -483,9 +547,9 @@ fn input(ui: &mut Ui, look: &Look, y: usize) -> Option<(usize, usize)> {
         least += 1;
     }
     ui.query_off = ui.query_off.clamp(least, least + (ui.cursor - least) / 2);
-    let (mut cursor, mut end) = (start, start);
+    let (mut cursor, mut end) = (after, after);
     for (i, &c) in ui.query.iter().enumerate().skip(ui.query_off) {
-        if end + width(c) > start + room {
+        if end + width(c) > after + room {
             break;
         }
         end += ui.screen.put(end, y, c, style, w);
@@ -494,8 +558,9 @@ fn input(ui: &mut Ui, look: &Look, y: usize) -> Option<(usize, usize)> {
         }
     }
     if ui.query.is_empty() && !opts.ghost.is_empty() {
-        ui.screen.text(start, y, &opts.ghost, look.of(Slot::Ghost), room);
+        ui.screen.text(after, y, &opts.ghost, look.of(Slot::Ghost), room);
     }
+    (cursor, end) = (cursor - after + start, end - after + start);
     if matches!(opts.info, Info::Inline | Info::InlineRight) {
         let text = counts(ui);
         let inline = opts.info == Info::Inline;
@@ -506,11 +571,11 @@ fn input(ui: &mut Ui, look: &Look, y: usize) -> Option<(usize, usize)> {
         for c in lead.chars() {
             ix += ui.screen.put(ix, y, c, if c == ' ' { blank } else { sign }, w);
         }
-        ix += ui.screen.text(ix, y, &text, look.of(Slot::Info), w.saturating_sub(ix + 1));
+        ix += ui.screen.text(ix, y, &fitted(text, w.saturating_sub(ix + 1)), look.of(Slot::Info), w.saturating_sub(ix + 1));
         if inline {
             let rule = look.rule(opts.separator.as_deref(), opts.unicode);
             repeat(&mut ui.screen, ix + 1, w.saturating_sub(1), y, &rule, look.of(Slot::Separator));
         }
     }
-    Some((cursor, y))
+    Some((cursor.min(w.saturating_sub(1)), y))
 }

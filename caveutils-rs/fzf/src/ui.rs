@@ -2,21 +2,28 @@
 //! The picture is made in `draw`. Ported from `fzf/ui.c` and `fzf/act.c`.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::io::{self, Write};
+use std::os::unix::ffi::OsStringExt;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use crate::ansi;
 use crate::draw::{self, ListArea};
 use crate::items::{self, Chunk, Feed};
 use crate::keys::{self, ALT, CTRL, Code, Input, Key, SHIFT};
 use crate::matcher::{Matcher, Matches};
-use crate::opts::{Layout, Opts};
+use crate::opts::{Field, Layout, Opts};
 use crate::pattern::Pattern;
+use crate::placeholder::{self, Item, Source, Wants};
+use crate::preview::{self, Preview};
+use crate::runner::{Job, Runner};
 use crate::screen::Screen;
 use crate::term::{self, Tty};
 use crate::theme::{self, Theme};
+use crate::window::{Placed, Rect};
 
 /// A search that is done within this time after typing is drawn together with what was typed.
 const SOON: Duration = Duration::from_millis(8);
@@ -53,6 +60,16 @@ pub struct Ui {
     pub list: ListArea,
     clicked: Option<(usize, Instant)>,
     pub started: Instant,
+    pub preview: Option<Preview>,
+    /// How often what is chosen has changed.
+    changes: u64,
+    /// What the preview was last run for: the line, the changes, and the query where the command asks for it.
+    previewing: Option<(Option<usize>, u64, Vec<u8>)>,
+    /// There was room for the preview.
+    windowed: bool,
+    /// The names of what was done last and of the key that did it, and when something was typed.
+    done: (&'static str, String),
+    typed_at: Instant,
 }
 
 enum Outcome {
@@ -233,10 +250,153 @@ impl Ui {
 
     fn toggle(&mut self) {
         let Some((id, _)) = self.matches.get(self.current) else { return };
-        if self.selected.remove(&id).is_none() && self.selected.len() < self.opts.multi {
+        if self.selected.remove(&id).is_some() {
+            self.changes += 1;
+        } else if self.selected.len() < self.opts.multi {
             self.choices += 1;
+            self.changes += 1;
             self.selected.insert(id, self.choices);
         }
+    }
+
+    fn line(&self, id: usize) -> &[u8] {
+        let chunk = &self.chunks[self.chunks.partition_point(|c| c.first <= id) - 1];
+        chunk.line(id - chunk.first)
+    }
+
+    /// The numbers of the chosen lines, in the order they were chosen.
+    fn chosen(&self) -> Vec<usize> {
+        let mut chosen: Vec<(u64, usize)> = self.selected.iter().map(|(&id, &order)| (order, id)).collect();
+        chosen.sort_unstable();
+        chosen.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /* ----------------------------------------------------------------------------------------------------- preview */
+
+    /// Does something with the preview and the place it has on the screen.
+    fn with_preview<T>(&mut self, f: impl FnOnce(&mut Preview, Option<&Placed>, &Opts, &Theme) -> T) -> Option<T> {
+        let preview = self.preview.as_mut()?;
+        let (_, placed) = draw::areas(&self.opts, self.screen.width, self.screen.height);
+        Some(f(preview, placed.as_ref(), &self.opts, &self.theme))
+    }
+
+    fn scroll_preview(&mut self, by: isize) {
+        self.with_preview(|preview, placed, opts, theme| {
+            if let Some(placed) = placed {
+                preview.scroll(by, placed, opts, theme);
+            }
+        });
+    }
+
+    /// Takes in what the command of the preview has written.
+    fn receive_preview(&mut self) -> bool {
+        self.with_preview(|preview, placed, opts, theme| preview.receive(placed, opts, theme)).unwrap_or(false)
+    }
+
+    fn redraw_preview(&mut self) {
+        self.with_preview(|preview, placed, opts, theme| preview.resized(placed, opts, theme));
+    }
+
+    /// Runs the command of the preview again when what it is about has changed. `top` is the terminal row of the first
+    /// row of the interface.
+    fn refresh_preview(&mut self, top: usize) {
+        let opts = self.opts.clone();
+        let (Some(template), true) = (&opts.preview, self.preview.is_some()) else { return };
+        // not before the results of what is in the query are there
+        if self.matches.id == 0 || self.matches.query != self.query_bytes() {
+            return;
+        }
+        let (_, placed) = draw::areas(&opts, self.screen.width, self.screen.height);
+        let appeared = placed.is_some() && !self.windowed;
+        self.windowed = placed.is_some();
+        // a window of no size still runs its command, a hidden one does not
+        if placed.is_none() && (opts.preview_window.hidden || opts.preview_window.size > 0) {
+            return;
+        }
+        let wants = placeholder::wants(template);
+        let focus = self.matches.get(self.current).map(|(id, _)| id);
+        let state = (focus, self.changes, if wants.query { self.query_bytes() } else { Vec::new() });
+        if !appeared && self.previewing.as_ref() == Some(&state) {
+            return;
+        }
+        self.previewing = Some(state);
+        let job = self.preview_job(template, wants, focus, placed.as_ref(), top);
+        if let Some(preview) = &self.preview {
+            preview.run(job);
+        }
+    }
+
+    /// The command with its placeholders filled in; none when they ask for a line and there is none.
+    fn preview_job(&mut self, template: &str, wants: Wants, focus: Option<usize>, placed: Option<&Placed>, top: usize) -> Option<Job> {
+        let opts = self.opts.clone();
+        let chosen = self.chosen();
+        if wants.places && !wants.query && !wants.matched && !(wants.selected && !chosen.is_empty()) && focus.is_none() {
+            return None;
+        }
+        let found = if wants.matched { self.matches.found } else { 0 };
+        let matched: Vec<usize> = (0..found).filter_map(|at| self.matches.get(at).map(|(id, _)| id)).collect();
+        let item = |id: usize| Item { index: Some(opts.header_lines + id), line: self.line(id) };
+        let current = [focus.map(item).unwrap_or_default()];
+        let mut selected: Vec<Item> = chosen.into_iter().map(item).collect();
+        if selected.is_empty() {
+            selected.push(current[0]);
+        }
+        let matched: Vec<Item> = matched.into_iter().map(item).collect();
+        let query: String = self.query.iter().collect();
+        let source = Source { query: &query, prompt: &opts.prompt, action: self.done.0, current: &current, selected: &selected, matched: &matched };
+        let (command, files) = placeholder::expand(&opts, template, &source);
+        let offset = preview::start_line(placed, &opts, &current);
+        let env = self.environment(focus, placed, top);
+        Some(Job { command, files, env, offset })
+    }
+
+    /// The `FZF_*` variables the command of the preview gets.
+    fn environment(&self, focus: Option<usize>, placed: Option<&Placed>, top: usize) -> Vec<(&'static str, OsString)> {
+        let o = &self.opts;
+        let idle = self.typed_at.elapsed();
+        let pointer = o.pointer.clone().unwrap_or_else(|| if o.unicode { "▌" } else { ">" }.into());
+        let mut env: Vec<(&'static str, OsString)> = Vec::new();
+        let mut set = |name: &'static str, value: String| env.push((name, value.into()));
+        set("FZF_QUERY", self.query.iter().collect());
+        set("FZF_ACTION", self.done.0.into());
+        set("FZF_KEY", self.done.1.clone());
+        set("FZF_IDLE_TIME", idle.as_secs().to_string());
+        set("FZF_IDLE_TIME_MS", idle.as_millis().to_string());
+        set("FZF_PROMPT", o.prompt.clone());
+        set("FZF_GHOST", o.ghost.clone());
+        set("FZF_POINTER", pointer);
+        for name in ["FZF_PREVIEW_LABEL", "FZF_BORDER_LABEL", "FZF_LIST_LABEL", "FZF_INPUT_LABEL", "FZF_HEADER_LABEL"] {
+            set(name, String::new());
+        }
+        set("FZF_DIRECTION", if o.layout == Layout::Default { "up" } else { "down" }.into());
+        for (name, fields) in [("FZF_NTH", &o.nth), ("FZF_WITH_NTH", &o.with_nth)] {
+            if !fields.is_empty() {
+                set(name, written(fields));
+            }
+        }
+        set("FZF_INPUT_STATE", if o.no_input { "hidden" } else { "enabled" }.into());
+        set("FZF_TOTAL_COUNT", self.total.to_string());
+        set("FZF_MATCH_COUNT", self.matches.found.to_string());
+        set("FZF_SELECT_COUNT", self.selected.len().to_string());
+        set("FZF_LINES", self.screen.height.to_string());
+        set("FZF_COLUMNS", self.screen.width.to_string());
+        set("FZF_POS", self.matches.found.min(self.current + 1).to_string());
+        for name in ["FZF_CLICK_HEADER_LINE", "FZF_CLICK_HEADER_COLUMN", "FZF_CLICK_FOOTER_LINE", "FZF_CLICK_FOOTER_COLUMN"] {
+            set(name, "0".into());
+        }
+        if let Some(Rect { x, y, width, height }) = placed.map(|p| p.inner) {
+            for (name, value) in [("LINES", height), ("COLUMNS", width), ("FZF_PREVIEW_LINES", height), ("FZF_PREVIEW_COLUMNS", width), ("FZF_PREVIEW_TOP", top + y), ("FZF_PREVIEW_LEFT", x)] {
+                set(name, value.to_string());
+            }
+        }
+        if let Some(id) = focus {
+            let line = self.line(id);
+            let line = if o.ansi { ansi::strip(line) } else { line.to_vec() };
+            if line.len() <= 64 * 1024 && !line.contains(&0) {
+                env.push(("FZF_CURRENT_ITEM", OsString::from_vec(line)));
+            }
+        }
+        env
     }
 
     /* -------------------------------------------------------------------------------------------------------- keys */
@@ -246,6 +406,9 @@ impl Ui {
             let name = name.clone();
             self.settle(None);
             return Some(Outcome::Accept(Some(name)));
+        }
+        if let Some(done) = names(key) {
+            self.done = done;
         }
         let multi = self.opts.multi > 0;
         match (key.code, key.mods) {
@@ -272,7 +435,12 @@ impl Ui {
             (Code::Char('w'), CTRL) => self.remove(self.word_start(|c| !c.is_whitespace()), true),
             (Code::Char('u'), CTRL) => self.remove(0, true),
             (Code::Char('y'), CTRL) => self.insert(self.killed.clone()),
-            (Code::Char('l'), CTRL) => self.screen.forget(),
+            (Code::Char('l'), CTRL) => {
+                self.screen.forget();
+                self.redraw_preview();
+            }
+            (Code::Up, SHIFT) => self.scroll_preview(-1),
+            (Code::Down, SHIFT) => self.scroll_preview(1),
             (Code::Char('k' | 'p'), CTRL) | (Code::Up, 0) => {
                 self.settle(None);
                 self.up(1, true);
@@ -305,13 +473,26 @@ impl Ui {
         None
     }
 
-    fn mouse(&mut self, key: Key, row: usize) -> Option<Outcome> {
+    fn mouse(&mut self, key: Key, column: usize, row: usize) -> Option<Outcome> {
+        let opts = self.opts.clone();
+        let (list, placed) = draw::areas(&opts, self.screen.width, self.screen.height);
+        let on_list = list.holds(column, row);
         match key.code {
-            Code::ScrollUp => self.up(1, false),
-            Code::ScrollDown => self.up(-1, false),
-            Code::Click | Code::RightClick => {
+            Code::ScrollUp | Code::ScrollDown => {
+                let up = key.code == Code::ScrollUp;
+                // with the scrollbar next to it
+                let on_preview = placed.is_some_and(|p| Rect { width: p.inner.width + 1, ..p.inner }.holds(column, row));
+                if on_list && self.matches.found > 0 {
+                    self.done = (if up { "up" } else { "down" }, "right-click".into());
+                    self.up(if up { 1 } else { -1 }, false);
+                } else if on_preview {
+                    self.scroll_preview(if up { -1 } else { 1 });
+                }
+            }
+            Code::Click | Code::RightClick if on_list => {
+                self.done = ("mouse", if key.code == Code::Click { "click" } else { "right-click" }.into());
                 self.settle(None);
-                let place = self.list.place(row, self.top).filter(|&p| p < self.matches.found)?;
+                let place = self.list.place(row - list.y, self.top).filter(|&p| p < self.matches.found)?;
                 self.current = place;
                 if key.code == Code::RightClick {
                     if self.opts.multi > 0 {
@@ -329,12 +510,18 @@ impl Ui {
     }
 
     fn handle(&mut self, input: Input, top_row: usize) -> Option<Outcome> {
+        if !matches!(input, Input::Cursor(..)) {
+            self.typed_at = Instant::now();
+        }
         match input {
             Input::Key(key) => self.key(key),
-            Input::Mouse(key, _, row) => self.mouse(key, row.checked_sub(top_row)?),
+            Input::Mouse(key, column, row) => self.mouse(key, column, row.checked_sub(top_row)?),
             // pasted text only fills the query, as in the C version; the original runs pasted control bytes as keys
             Input::Paste(bytes) => {
                 let text = String::from_utf8_lossy(&bytes);
+                if let Some(last) = text.chars().last() {
+                    self.done = ("bracketed-paste-end", last.to_string());
+                }
                 self.insert(text.chars().map(|c| if matches!(c, '\n' | '\r' | '\t') { ' ' } else { c }).filter(|c| !c.is_control()));
                 None
             }
@@ -358,12 +545,10 @@ impl Ui {
             text.extend_from_slice(expected.unwrap_or_default().as_bytes());
             text.extend_from_slice(end);
         }
-        let mut chosen: Vec<(u64, usize)> = self.selected.iter().map(|(&id, &order)| (order, id)).collect();
-        chosen.sort_unstable();
+        let chosen = self.chosen();
         let mut any = !chosen.is_empty();
-        for (_, id) in chosen {
-            let chunk = &self.chunks[self.chunks.partition_point(|c| c.first <= id) - 1];
-            pattern.accepted(chunk.line(id - chunk.first), opts.header_lines + id, &mut text);
+        for id in chosen {
+            pattern.accepted(self.line(id), opts.header_lines + id, &mut text);
             text.extend_from_slice(end);
         }
         if !any {
@@ -381,6 +566,71 @@ impl Ui {
 
 fn word(c: char) -> bool {
     c.is_alphanumeric()
+}
+
+/// The names fzf has for what a key does and for the key.
+fn names(key: Key) -> Option<(&'static str, String)> {
+    let action = match (key.code, key.mods) {
+        (Code::Char(_), 0) => "char",
+        (Code::Char('h'), CTRL) => return Some(("backward-delete-char", "ctrl-backspace".into())),
+        (Code::Backspace, 0) => "backward-delete-char",
+        (Code::Char('d'), CTRL) => "delete-char-eof",
+        (Code::Delete, 0) => "delete-char",
+        (Code::Char('a'), CTRL) | (Code::Home, 0) => "beginning-of-line",
+        (Code::Char('e'), CTRL) | (Code::End, 0) => "end-of-line",
+        (Code::Char('b'), CTRL) | (Code::Left, 0) => "backward-char",
+        (Code::Char('f'), CTRL) | (Code::Right, 0) => "forward-char",
+        (Code::Char('b'), ALT) | (Code::Left, SHIFT) => "backward-word",
+        (Code::Char('f'), ALT) | (Code::Right, SHIFT) => "forward-word",
+        (Code::Char('d'), ALT) => "kill-word",
+        (Code::Backspace, ALT) => "backward-kill-word",
+        (Code::Char('w'), CTRL) => "unix-word-rubout",
+        (Code::Char('u'), CTRL) => "unix-line-discard",
+        (Code::Char('y'), CTRL) => "yank",
+        (Code::Char('l'), CTRL) => "clear-screen",
+        (Code::Char('k'), CTRL) | (Code::Up, 0) => "up",
+        (Code::Char('p'), CTRL) => "up-match",
+        (Code::Char('j'), CTRL) | (Code::Down, 0) => "down",
+        (Code::Char('n'), CTRL) => "down-match",
+        (Code::PageUp, 0) => "page-up",
+        (Code::PageDown, 0) => "page-down",
+        (Code::Tab, 0) => "toggle-down",
+        (Code::BackTab, 0) => "toggle-up",
+        (Code::Up, SHIFT) => "preview-up",
+        (Code::Down, SHIFT) => "preview-down",
+        _ => return None,
+    };
+    let base = match key.code {
+        Code::Char(' ') => "space".into(),
+        Code::Char(c) => c.to_string(),
+        Code::Up => "up".into(),
+        Code::Down => "down".into(),
+        Code::Left => "left".into(),
+        Code::Right => "right".into(),
+        Code::Home => "home".into(),
+        Code::End => "end".into(),
+        Code::Delete => "delete".into(),
+        Code::Backspace => "backspace".into(),
+        Code::PageUp => "page-up".into(),
+        Code::PageDown => "page-down".into(),
+        Code::Tab => "tab".into(),
+        Code::BackTab => "shift-tab".into(),
+        _ => return None,
+    };
+    let held = match key.mods {
+        CTRL => "ctrl-",
+        ALT => "alt-",
+        SHIFT => "shift-",
+        _ => "",
+    };
+    Some((action, format!("{held}{base}")))
+}
+
+/// Field index expressions as they are written.
+fn written(fields: &[Field]) -> String {
+    let number = |n: i64| if n == 0 { String::new() } else { n.to_string() };
+    let one = |f: &Field| if f.begin == f.end && f.begin != 0 { number(f.begin) } else { format!("{}..{}", number(f.begin), number(f.end)) };
+    fields.iter().map(one).collect::<Vec<_>>().join(",")
 }
 
 /// The terminal and where on it the interface is.
@@ -464,10 +714,12 @@ impl Window {
             }
         };
         ui.screen.resize(columns, height);
+        ui.redraw_preview();
         Ok(())
     }
 
     fn paint(&mut self, ui: &mut Ui, out: &mut Vec<u8>) -> io::Result<()> {
+        ui.refresh_preview(self.top);
         let cursor = draw::draw(ui);
         ui.screen.present(self.top, cursor, out);
         self.tty.send(out)
@@ -501,10 +753,14 @@ fn session(ui: &mut Ui, window: &mut Window, feed: &Receiver<Feed>) -> Result<Ou
     // whether the last wait ended with something typed or escape bytes ran out of patience
     let mut urgent = true;
     let mut partial_since: Option<Instant> = None;
+    // something came that is not on the screen yet
+    let mut stale = false;
     loop {
         let news = ui.take(feed)?;
         let results = ui.receive_all();
+        let previewed = ui.receive_preview();
         ui.search();
+        stale |= news || results || previewed;
 
         if holding && !ui.reading {
             ui.settle(None);
@@ -558,8 +814,8 @@ fn session(ui: &mut Ui, window: &mut Window, feed: &Receiver<Feed>) -> Result<Ou
                 }
                 window.paint(ui, &mut out).map_err(lost)?;
                 painted = Instant::now();
-                urgent = false;
-            } else if news || results {
+                (urgent, stale) = (false, false);
+            } else if stale {
                 timeout = Some(FRAME.saturating_sub(painted.elapsed()));
             }
             if ui.reading {
@@ -577,6 +833,15 @@ fn session(ui: &mut Ui, window: &mut Window, feed: &Receiver<Feed>) -> Result<Ou
     }
 }
 
+/// The program that runs commands, with its arguments: `--with-shell`, or the shell of the user.
+fn shell(opts: &Opts) -> Vec<String> {
+    let given: Vec<String> = opts.with_shell.iter().flat_map(|s| s.split_whitespace()).map(str::to_string).collect();
+    if !given.is_empty() {
+        return given;
+    }
+    vec![std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "sh".into()), "-c".into()]
+}
+
 pub fn run(opts: Opts) -> Result<ExitCode, String> {
     if let Some(name) = opts.unported.first() {
         return Err(format!("--{name} is not ported yet"));
@@ -588,6 +853,10 @@ pub fn run(opts: Opts) -> Result<ExitCode, String> {
     tty.raw().map_err(no_terminal)?;
     let (to, feed) = mpsc::channel();
     let matcher = Matcher::start(opts.clone(), waker.try_clone().map_err(no_terminal)?);
+    let preview = match opts.preview {
+        Some(_) => Some(Preview::new(Runner::start(shell(&opts), waker.try_clone().map_err(no_terminal)?))),
+        None => None,
+    };
     items::start(if opts.read0 { 0 } else { b'\n' }, opts.header_lines, to, waker);
     let query: Vec<char> = String::from_utf8_lossy(&opts.query).chars().collect();
     let mut ui = Ui {
@@ -612,6 +881,12 @@ pub fn run(opts: Opts) -> Result<ExitCode, String> {
         list: ListArea::default(),
         clicked: None,
         started: Instant::now(),
+        preview,
+        changes: 0,
+        previewing: None,
+        windowed: false,
+        done: ("start", String::new()),
+        typed_at: Instant::now(),
         opts,
     };
     let mut window = Window { tty, top: 0, shown: false, typed: Vec::new() };

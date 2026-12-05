@@ -11,6 +11,34 @@ pub struct Span {
     pub style: Style,
 }
 
+/// The length of the escape sequence at the start of `s` (an ESC with at least one byte after it), and for a CSI its
+/// parameters and its last byte.
+pub fn sequence(s: &[u8]) -> (usize, Option<(&[u8], u8)>) {
+    let n = s.len();
+    match s[1] {
+        b'[' => {
+            let mut j = 2;
+            while j < n && matches!(s[j], b'0'..=b'9' | b';' | b':') {
+                j += 1;
+            }
+            let parameters = &s[2..j];
+            while j < n && (0x20..=0x2f).contains(&s[j]) {
+                j += 1;
+            }
+            ((j + 1).min(n), s.get(j).map(|&last| (parameters, last)))
+        }
+        // OSC, ended by BEL or ST
+        b']' => {
+            let mut j = 2;
+            while j < n && s[j] != 7 && !(s[j] == 0x1b && s.get(j + 1) == Some(&b'\\')) {
+                j += 1;
+            }
+            (if j >= n { n } else if s[j] == 7 { j + 1 } else { j + 2 }, None)
+        }
+        _ => (2, None),
+    }
+}
+
 /// Copies the text of a line to `out` and reports the parameters of every colour sequence, with the place reached.
 fn walk(line: &[u8], out: &mut Vec<u8>, mut sgr: impl FnMut(usize, &[u8])) {
     let (mut i, n) = (0, line.len());
@@ -20,31 +48,11 @@ fn walk(line: &[u8], out: &mut Vec<u8>, mut sgr: impl FnMut(usize, &[u8])) {
             i += 1;
             continue;
         }
-        match line[i + 1] {
-            b'[' => {
-                let mut j = i + 2;
-                while j < n && matches!(line[j], b'0'..=b'9' | b';' | b':') {
-                    j += 1;
-                }
-                let parameters = &line[i + 2..j];
-                while j < n && (0x20..=0x2f).contains(&line[j]) {
-                    j += 1;
-                }
-                if line.get(j) == Some(&b'm') {
-                    sgr(out.len(), parameters);
-                }
-                i = (j + 1).min(n);
-            }
-            // OSC, ended by BEL or ST
-            b']' => {
-                let mut j = i + 2;
-                while j < n && line[j] != 7 && !(line[j] == 0x1b && line.get(j + 1) == Some(&b'\\')) {
-                    j += 1;
-                }
-                i = if j >= n { n } else if line[j] == 7 { j + 1 } else { j + 2 };
-            }
-            _ => i += 2,
+        let (length, csi) = sequence(&line[i..]);
+        if let Some((parameters, b'm')) = csi {
+            sgr(out.len(), parameters);
         }
+        i += length;
     }
 }
 
@@ -54,7 +62,8 @@ pub fn strip(line: &[u8]) -> Vec<u8> {
     out
 }
 
-fn change(style: &mut Style, parameters: &[u8]) {
+/// What a colour sequence with these parameters does to a style.
+pub fn change(style: &mut Style, parameters: &[u8]) {
     let mut codes = [0u32; 32];
     let mut count = 0;
     for part in parameters.split(|&b| b == b';' || b == b':').take(codes.len()) {

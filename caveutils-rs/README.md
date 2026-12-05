@@ -4,7 +4,7 @@ Programs of caveutils rewritten in Rust, one crate a program. No dependencies ou
 
 | crate | state |
 |---|---|
-| [fzf](fzf) | the search engine, filter mode (`-f`) and the interface; no preview, key bindings or frames yet |
+| [fzf](fzf) | the search engine, filter mode (`-f`) and the interface with the preview window; no key bindings or frames around the list yet |
 | nnn | planned, not started |
 
 ## fzf
@@ -18,11 +18,12 @@ fzf/bench                      # time against both, filter mode
 fzf/latency                    # the interface: time to the first picture and from each key to the next one
 ```
 
-It does not replace the installed `fzf` yet. The interface does what the original does in the 99 scenarios of
+It does not replace the installed `fzf` yet. The interface does what the original does in the 186 scenarios of
 `fzf/uitest`: the three layouts, `--multi`, headers and footer, `--info`, colour schemes and `--color`, `--height`,
-`--expect`, `--select-1`, `--exit-0`, `--accept-nth`, line editing and the mouse. Options that need what is not ported
-(`--preview`, `--bind`, `--border` and the other frames, `--margin`, `--padding`, `--wrap`, `--track`, `--history`,
-`--listen`) are refused by name.
+`--expect`, `--select-1`, `--exit-0`, `--accept-nth`, line editing, the mouse, and `--preview` with `--preview-window`
+(places, sizes, borders, wrapping, scrolling by shift-up/down and the wheel, the placeholders and `FZF_*` variables).
+Options that need what is not ported (`--preview-label`, `--bind`, `--border` and the other frames, `--margin`,
+`--padding`, `--wrap`, `--track`, `--history`, `--listen`) are refused by name. Image protocols in the preview are not ported.
 
 On one machine (12 threads, 1,000,000 paths of 28 MB, 2026-12-05) filter mode took 14-66 ms where the original took
 68-1690 ms, with the same output; the closest case was a two-word fuzzy query over 250,000 long log lines, 154 ms to

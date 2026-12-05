@@ -19,7 +19,7 @@ FEET = os.environ.get("FEET") or shutil.which("feet") or os.path.expanduser("~/.
 # What a terminal sends for the keys that are not typed as text; C-x and M-x are worked out.
 KEYS = {"Up": "\x1b[A", "Down": "\x1b[B", "Right": "\x1b[C", "Left": "\x1b[D", "Home": "\x1b[H", "End": "\x1b[F",
         "PageUp": "\x1b[5~", "PageDown": "\x1b[6~", "DC": "\x1b[3~", "Enter": "\r", "Escape": "\x1b", "Tab": "\t",
-        "BTab": "\x1b[Z", "BSpace": "\x7f"}
+        "BTab": "\x1b[Z", "BSpace": "\x7f", "S-Up": "\x1b[1;2A", "S-Down": "\x1b[1;2B"}
 
 def key_bytes(name):
     if name.startswith("C-") and len(name) == 3:
@@ -144,6 +144,94 @@ S = {
     "env-options": (FRUIT, ["$FZF_DEFAULT_OPTS=--reverse --color=prompt:1"], [["=a"]]),
     "small": (MANY, [], [["Up"] * 6], (20, 6)),
     "resize": (MANY, [], [["Up"] * 15, ["@50x10"], ["@90x30"]]),
+    # the preview window
+    "preview": (FRUIT, ["--preview", "echo item {}; echo n {n}"], [["Up"], ["=ap"], ["=zzz"], ["C-u"], ["Enter"]]),
+    "preview-down": (MANY, ["--preview", "seq 30", "--preview-window=down,40%"], [["S-Down"] * 3, ["S-Up"], ["Up"]]),
+    "preview-up-line": (FRUIT, ["--preview", "seq 3", "--preview-window=up,3,border-line"], [["Up"]]),
+    "preview-down-line": (FRUIT, ["--preview", "seq 9", "--preview-window=down,3,border-line"], []),
+    "preview-left": (FRUIT, ["--preview", "echo {}", "--preview-window=left,30%,border-none"], [["Up"]]),
+    "preview-left-line": (FRUIT, ["--preview", "seq 20", "--preview-window=left,border-line"], [["S-Down"]]),
+    "preview-right-line": (FRUIT, ["--preview", "seq 20", "--preview-window=border-line"], [["S-Down"]]),
+    "preview-reverse": (FRUIT, ["--reverse", "--preview", "echo {}", "--preview-window=down,5,border-sharp"], [["Down"]]),
+    "preview-reverse-list": (TABLE, ["--layout=reverse-list", "--header=Files", "--preview", "echo {}", "--preview-window=up,4"], [["Down"]]),
+    "preview-bold": (FRUIT, ["--preview", "seq 20", "--preview-window=border-bold"], []),
+    "preview-block": (FRUIT, ["--preview", "seq 20", "--preview-window=down,5,border-block"], []),
+    "preview-thinblock": (FRUIT, ["--preview", "seq 20", "--preview-window=border-thinblock"], []),
+    "preview-double": (FRUIT, ["--preview", "seq 20", "--preview-window=left,border-double"], []),
+    "preview-dashed": (FRUIT, ["--preview", "seq 20", "--preview-window=up,5,border-dashed"], []),
+    "preview-horizontal": (FRUIT, ["--preview", "seq 20", "--preview-window=border-horizontal"], []),
+    "preview-vertical": (FRUIT, ["--preview", "seq 20", "--preview-window=down,5,border-vertical"], []),
+    "preview-top": (FRUIT, ["--preview", "seq 20", "--preview-window=border-top"], []),
+    "preview-bottom": (FRUIT, ["--preview", "seq 20", "--preview-window=down,5,border-bottom"], []),
+    "preview-edge-left": (FRUIT, ["--preview", "seq 20", "--preview-window=border-left"], []),
+    "preview-edge-right": (FRUIT, ["--preview", "seq 20", "--preview-window=left,border-right"], []),
+    "preview-none": (FRUIT, ["--preview", "seq 20", "--preview-window=up,5,noborder"], []),
+    "preview-border-option": (FRUIT, ["--preview", "seq 20", "--preview-border=double"], []),
+    "preview-ascii": (FRUIT, ["--no-unicode", "--preview", "seq 20", "--preview-window=down,5,border-sharp"], []),
+    "preview-ascii-line": (FRUIT, ["--no-unicode", "--preview", "seq 20", "--preview-window=border-vertical"], [["S-Down"]]),
+    "preview-wrap": (FRUIT, ["--preview", "echo 'alpha beta gamma delta epsilon zeta eta theta iota kappa'; printf 'a\\tbb\\tccc\\tdddd\\teeeee ffffff\\n'; seq 30", "--preview-window=wrap,right,16"], [["S-Down"], ["S-Down"] * 3]),
+    "preview-wrap-word": (FRUIT, ["--preview", "echo 'alpha beta gamma delta epsilon zeta supercalifragilisticexpialidocious end'; printf 'a\\tbb\\tccc\\tdddd\\teeeee ffffff\\n'", "--preview-window=wrap-word,right,16"], []),
+    "preview-long": (LONG, ["--preview", "echo {}", "--preview-window=right,20"], [["Up"], ["Up"], ["Up"], ["Up"]]),
+    "preview-wide-wrap": (LONG, ["--preview", "echo {}", "--preview-window=right,19,wrap"], [["Up", "Up", "Up", "Up"], ["Down", "Down"]]),
+    "preview-tabstop": (FRUIT, ["--tabstop=4", "--preview", "printf 'a\\tbb\\tc\\n\\t.\\n'"], []),
+    "preview-controls": (FRUIT, ["--preview", "printf 'abcdef\\rXY\\nab\\bc\\n_\\bu\\na\\ab\\000c\\n\\n  lead\\n'; echo err >&2"], []),
+    "preview-crlf": (FRUIT, ["--preview", "printf 'one\\r\\ntwo\\r\\nthree\\r'"], []),
+    "preview-color-scrollbar": (FRUIT, ["--color=border:3,scrollbar:5,preview-border:6", "--preview", "seq 100"], [["S-Down"]]),
+    "preview-prompt-long": (FRUIT, ["--prompt=a rather long prompt> ", "--preview", "echo {}", "--info=inline"], [["=a"], ["=p"]], (30, 8)),
+    "preview-prompt-keep-right": (FRUIT, ["--prompt=a rather long prompt> ", "--keep-right", "--preview", "echo {}", "--info=right"], [], (30, 8)),
+    "preview-clear": (FRUIT, ["--preview", "seq 30; printf '\\033[2Jafter\\nlast\\n'"], []),
+    "preview-ansi": (FRUIT, ["--preview", "printf '\\033[31mred\\nstill\\033[0m no \\033[44m blue \\033[K\\nrest\\033[0m\\n\\033[1;3;4;7mmany\\033[m\\n\\033[38;5;208;48;2;1;2;3mdeep\\033[K\\033[0m\\n'"], []),
+    "preview-ansi-option": (COLOR, ["--ansi", "--preview", "echo {}; printf '%s\\n' {1}"], [["Up"]]),
+    "preview-scroll": (MANY, ["--preview", "seq 100", "--preview-window=right,40%"], [["S-Down"] * 5, ["S-Up"] * 2, ["=\x1b[<65;45;5M" * 4], ["=\x1b[<64;45;5M"], ["=\x1b[<65;10;5M"], ["S-Up"] * 20]),
+    "preview-scroll-end": (MANY, ["--preview", "seq 20"], [["S-Down"] * 30, ["S-Up"], ["Up"]]),
+    "preview-short": (FRUIT, ["--preview", "seq 3"], [["S-Down"], ["S-Down"] * 5]),
+    "preview-exact": (FRUIT, ["--preview", "seq 12"], []),
+    "preview-cycle": (FRUIT, ["--preview", "seq 100", "--preview-window=cycle"], [["S-Up"], ["S-Down"], ["S-Down"]]),
+    "preview-follow": (FRUIT, ["--preview", "seq 100", "--preview-window=follow"], [["S-Up"] * 3, ["S-Down"] * 3, ["Up"]]),
+    "preview-follow-wrap": (FRUIT, ["--preview", "for i in $(seq 20); do echo line $i of a text that has to wrap somewhere; done", "--preview-window=follow,wrap,right,24"], [["S-Up"]]),
+    "preview-header-lines": (MANY, ["--preview", "seq 100", "--preview-window=~3"], [["S-Down"] * 4, ["S-Up"] * 9]),
+    "preview-offset": (MANY, ["--preview", "seq 300", "--preview-window=+{2}+3-/2"], [["Up"] * 40, ["S-Down"], ["Up"] * 20]),
+    "preview-offset-fixed": (FRUIT, ["--preview", "seq 100", "--preview-window=+50,~2"], [["S-Up"]]),
+    "preview-noinfo": (FRUIT, ["--preview", "seq 100", "--preview-window=noinfo"], [["S-Down"]]),
+    "preview-no-scrollbar": (FRUIT, ["--no-scrollbar", "--preview", "seq 100"], [["S-Down"] * 50]),
+    "preview-scrollbar-chars": (FRUIT, ["--scrollbar=XY", "--preview", "seq 100", "--preview-window=border-left"], [["S-Down"] * 50]),
+    "preview-hidden": (FRUIT, ["--preview", "echo {}", "--preview-window=hidden"], [["Up"]]),
+    "preview-size-zero": (FRUIT, ["--preview", "echo {}", "--preview-window=0"], [["Up", "Enter"]]),
+    "preview-threshold": (FRUIT, ["--preview", "echo $FZF_PREVIEW_COLUMNS x $FZF_PREVIEW_LINES", "--preview-window=right,50%,<70(down,40%)"], [["@90x14"], ["@50x14"]]),
+    "preview-resize": (MANY, ["--preview", "seq 100"], [["S-Down"] * 3, ["@40x10"], ["@90x20"]]),
+    "preview-tiny": (FRUIT, ["--preview", "seq 20"], [], (8, 4)),
+    "preview-tiny-down": (FRUIT, ["--preview", "seq 20", "--preview-window=down"], [], (8, 4)),
+    "preview-multi": (FRUIT, ["--multi", "--preview", "echo {+} / {} / {+n} / {*n}"], [["Tab"], ["Up", "Up", "Tab"], ["BTab"]]),
+    "preview-query": (FRUIT, ["--preview", "echo q={q} {fzf:query} {q:2} {fzf:prompt} {fzf:action}"], [["=ap"], ["= le"], ["=zzz"]]),
+    "preview-static": (FRUIT, ["--preview", "echo static $FZF_MATCH_COUNT"], [["=ap"], ["=zzz"], ["C-u"], ["Up"]]),
+    "preview-slot-no-match": (FRUIT, ["--preview", "echo got {}"], [["=zzz"], ["C-u"]]),
+    "preview-fields": ("a:b b:c\nd:e e:f\n", ["--delimiter=:", "--preview", "printf '[%s]\\n' {1} {2..} {-1} {s2} {1,3} {x} \\{} {n}"], [["Up"]]),
+    "preview-quoting": ("it's a \"x\" $y `z` \\w\n", ["--preview", "printf '[%s]\\n' {} {q} {1} {2..}"], [["=x"]]),
+    "preview-files": (FRUIT, ["--multi", "--preview", "cat {+f}; echo ---; cat {f}; echo ---; wc -l < {*f}"], [["Tab", "Up", "Tab"]]),
+    "preview-env": (FRUIT, ["--multi", "--preview", "echo $FZF_ACTION/$FZF_KEY q=$FZF_QUERY; echo $FZF_TOTAL_COUNT $FZF_MATCH_COUNT $FZF_SELECT_COUNT $FZF_POS $FZF_CURRENT_ITEM; echo $FZF_LINES $FZF_COLUMNS $LINES $COLUMNS; echo $FZF_PREVIEW_LINES $FZF_PREVIEW_COLUMNS $FZF_PREVIEW_TOP $FZF_PREVIEW_LEFT; echo \"$FZF_PROMPT|$FZF_POINTER|$FZF_DIRECTION|$FZF_INPUT_STATE\""], [["Tab"], ["=a"], ["Up"]]),
+    "preview-env-down": (FRUIT, ["--reverse", "--preview", "echo $FZF_PREVIEW_LINES $FZF_PREVIEW_COLUMNS $FZF_PREVIEW_TOP $FZF_PREVIEW_LEFT $FZF_DIRECTION", "--preview-window=down,4"], []),
+    "preview-with-shell": (FRUIT, ["--with-shell=bash -c", "--preview", "echo ${BASH_VERSION:+bash} {}"], []),
+    "preview-off": (FRUIT, ["--preview", "echo {}", "--no-preview"], []),
+    "preview-header-index": (TABLE, ["--header-lines=1", "--preview", "echo {n} {}; echo {*n}"], [["Up"]]),
+    "preview-header-footer": (TABLE, ["--header=Files", "--header-lines=1", "--footer=foot", "--preview", "echo {}", "--preview-window=left"], [["Up"]]),
+    "preview-info-inline": (FRUIT, ["--info=inline-right", "--preview", "echo {}"], [["=a"]]),
+    "preview-no-input": (FRUIT, ["--no-input", "--preview", "echo {}", "--preview-window=down,50%"], [["Up"]]),
+    "preview-height": (FRUIT, ["--height=10", "--preview", "echo {} $FZF_LINES $FZF_PREVIEW_TOP"], [["Up"], ["Enter"]]),
+    "preview-height-fit-down": (FRUIT, ["--height=~100%", "--preview", "echo {}", "--preview-window=down,50%"], [["Up"], ["Enter"]], (60, 24)),
+    "preview-height-fit-up": (FRUIT, ["--height=~100%", "--preview", "echo {}", "--preview-window=up,3,border-line"], [], (60, 24)),
+    "preview-height-fit-right": ("a\n", ["--height=~50%", "--preview", "echo {}"], [], (60, 24)),
+    "preview-height-fit-hidden": (MANY, ["--height=~100%", "--preview", "echo {}", "--preview-window=down,30%,hidden"], [], (60, 24)),
+    "preview-height-small": (FRUIT, ["--height=2", "--preview", "echo {}", "--preview-window=down"], []),
+    "preview-mouse": (MANY, ["--preview", "seq 100", "--preview-window=down,5"], [["=\x1b[<65;10;11M" * 3], ["=\x1b[<65;10;3M" * 2], ["=\x1b[<0;10;11M\x1b[<0;10;11m"], ["=\x1b[<0;10;3M\x1b[<0;10;3m"], ["Enter"]]),
+    "preview-mouse-left": (FRUIT, ["--preview", "seq 100", "--preview-window=left"], [["=\x1b[<0;45;9M\x1b[<0;45;9m"], ["=\x1b[<65;5;5M"], ["Enter"]]),
+    "preview-select-1": (FRUIT, ["--select-1", "--query=cher", "--preview", "echo {}"], []),
+    "preview-color": (FRUIT, ["--color=preview-fg:1,preview-bg:2,preview-border:3,preview-scrollbar:4", "--preview", "seq 100"], [["S-Down"]]),
+    "preview-color-inherit": (FRUIT, ["--color=fg:1,bg:237,border:3,scrollbar:5,info:6,spinner:2", "--preview", "seq 100; printf '\\033[31mx\\033[0my\\n'"], [["S-Down"]]),
+    "preview-color-preview-border": (FRUIT, ["--color=border:3,preview-border:6", "--preview", "seq 100", "--preview-window=border-line"], [["S-Down"]]),
+    "preview-color-light": (FRUIT, ["--color=light", "--preview", "seq 100"], [["S-Down"]]),
+    "preview-color-16": (FRUIT, ["--color=16", "--preview", "seq 100"], [["S-Down"]]),
+    "preview-color-bw": (FRUIT, ["--color=bw", "--preview", "seq 100; printf '\\033[31mx\\n'"], [["S-Down"]]),
+    "preview-no-color": (FRUIT, ["--no-color", "--preview", "printf '\\033[31;1mx\\033[0my\\n'"], []),
 }
 
 class Terminals:
@@ -242,6 +330,9 @@ def run(terminals, binary, name):
         cursor = terminals.feet("cursor", "-s", session).strip()
         return screen, cursor, os.path.exists(code)
 
+    # a preview command that has just been started may leave the screen still for a while
+    quiet = 0.7 if "--preview" in args else 0.25
+
     def settle():
         start = changed = time.monotonic()
         last = snapshot()
@@ -253,7 +344,7 @@ def run(terminals, binary, name):
             # something besides the two lines printed before has to be there, or the program has ended
             plain = re.sub(r"\x1b\[[0-9;]*m", "", seen[0]).split("\n")
             drawn = seen[2] or any(l.strip() and l not in ("before one", "before two") for l in plain)
-            if (drawn and now - changed > 0.25 and now - start > 0.3) or now - start > 5:
+            if (drawn and now - changed > quiet and now - start > 0.3) or now - start > 5:
                 return seen
 
     states = []

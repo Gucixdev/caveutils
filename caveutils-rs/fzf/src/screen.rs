@@ -4,6 +4,7 @@ use std::io::Write;
 
 use crate::theme::Style;
 use crate::width::width;
+use crate::window::Rect;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Cell {
@@ -18,8 +19,13 @@ const BLANK: Cell = Cell { ch: ' ', mark: '\0', style: Style::PLAIN };
 
 #[derive(Default)]
 pub struct Screen {
+    /// The part that is drawn into, and its coordinates: all of the screen, or what `view` gave.
     pub width: usize,
     pub height: usize,
+    left: usize,
+    top: usize,
+    columns: usize,
+    rows: usize,
     cells: Vec<Cell>,
     shown: Vec<Cell>,
     /// Where the terminal's cursor was left, when it is shown.
@@ -30,11 +36,26 @@ pub struct Screen {
 
 impl Screen {
     pub fn resize(&mut self, width: usize, height: usize) {
-        self.width = width;
-        self.height = height;
+        (self.columns, self.rows) = (width, height);
+        self.whole();
         self.cells = vec![BLANK; width * height];
         self.shown = vec![BLANK; width * height];
         self.unknown = true;
+    }
+
+    /// Narrows drawing to a part of the screen, until `whole`.
+    pub fn view(&mut self, part: Rect) {
+        (self.left, self.top) = (part.x.min(self.columns), part.y.min(self.rows));
+        (self.width, self.height) = (part.width.min(self.columns - self.left), part.height.min(self.rows - self.top));
+    }
+
+    pub fn whole(&mut self) {
+        (self.left, self.top, self.width, self.height) = (0, 0, self.columns, self.rows);
+    }
+
+    /// The place of a cell among all of them.
+    fn at(&self, x: usize, y: usize) -> usize {
+        (self.top + y) * self.columns + self.left + x
     }
 
     /// Makes the next `present` write everything.
@@ -44,7 +65,7 @@ impl Screen {
 
     pub fn fill(&mut self, x: usize, y: usize, columns: usize, style: Style) {
         if y < self.height {
-            let row = y * self.width;
+            let row = self.at(0, y);
             let (from, to) = (x.min(self.width), x.saturating_add(columns).min(self.width));
             self.cells[row + from..row + to].fill(Cell { ch: ' ', mark: '\0', style });
         }
@@ -57,7 +78,7 @@ impl Screen {
         if y >= self.height || x >= end {
             return 0;
         }
-        let at = y * self.width + x;
+        let at = self.at(x, y);
         if w == 0 {
             if x > 0 {
                 let before = if self.cells[at - 1].ch == '\0' && x > 1 { at - 2 } else { at - 1 };
@@ -96,19 +117,19 @@ impl Screen {
         let bare = out.len();
         let mut style = None;
         let mut utf8 = [0; 4];
-        for y in 0..self.height {
-            let row = y * self.width..(y + 1) * self.width;
+        for y in 0..self.rows {
+            let row = y * self.columns..(y + 1) * self.columns;
             let (new, old) = (&self.cells[row.clone()], &self.shown[row]);
-            let (mut from, mut to) = (0, self.width);
+            let (mut from, mut to) = (0, self.columns);
             if !self.unknown {
-                let Some(first) = (0..self.width).find(|&x| new[x] != old[x]) else { continue };
-                let last = (0..self.width).rfind(|&x| new[x] != old[x]).unwrap_or(first);
+                let Some(first) = (0..self.columns).find(|&x| new[x] != old[x]) else { continue };
+                let last = (0..self.columns).rfind(|&x| new[x] != old[x]).unwrap_or(first);
                 (from, to) = (first, last + 1);
                 // a wide character is written as a whole, the old one and the new one
                 while from > 0 && (new[from].ch == '\0' || old[from].ch == '\0') {
                     from -= 1;
                 }
-                while to < self.width && (new[to].ch == '\0' || old[to].ch == '\0') {
+                while to < self.columns && (new[to].ch == '\0' || old[to].ch == '\0') {
                     to += 1;
                 }
             }
@@ -133,7 +154,7 @@ impl Screen {
         }
         out.extend_from_slice(b"\x1b[0m");
         if let Some((x, y)) = cursor {
-            let _ = write!(out, "\x1b[{};{}H\x1b[?25h", top + y + 1, x.min(self.width.saturating_sub(1)) + 1);
+            let _ = write!(out, "\x1b[{};{}H\x1b[?25h", top + y + 1, x.min(self.columns.saturating_sub(1)) + 1);
         }
         out.extend_from_slice(b"\x1b[?2026l");
         self.cursor = cursor;

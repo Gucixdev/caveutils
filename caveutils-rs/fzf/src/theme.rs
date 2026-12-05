@@ -88,6 +88,10 @@ pub enum Slot {
     Scrollbar,
     Ghost,
     Selected,
+    /// The output of the preview, its frame and its scrollbar.
+    Preview,
+    PreviewBorder,
+    PreviewScrollbar,
     /// Accepted in `--color` for the parts that are not ported.
     Other,
 }
@@ -269,7 +273,11 @@ impl Theme {
             "ghost" => (Ghost, false),
             "selected-fg" => (Selected, false),
             "selected-bg" => (Selected, true),
-            "preview-fg" | "preview-bg" | "preview-border" | "preview-label" | "preview-scrollbar" | "label" | "border-label"
+            "preview-fg" => (Preview, false),
+            "preview-bg" => (Preview, true),
+            "preview-border" => (PreviewBorder, false),
+            "preview-scrollbar" => (PreviewScrollbar, false),
+            "preview-label" | "label" | "border-label"
             | "list-label" | "input-label" | "header-label" | "footer-label" | "nth" => (Other, false),
             _ => return Err(invalid()),
         };
@@ -298,6 +306,11 @@ impl Theme {
         Ok(())
     }
 
+    /// False with `--no-color`: only attributes are left.
+    pub fn coloured(&self) -> bool {
+        self.coloured
+    }
+
     /// `--no-bold`.
     pub fn without_bold(&mut self) {
         self.slots.iter_mut().for_each(|s| s.attr &= !BOLD);
@@ -319,11 +332,25 @@ impl Theme {
                 }
             }
         }
+        // a scrollbar colour that was asked for goes for the preview too, unless its frame has a colour of its own
+        let scrollbar = if self[PreviewBorder].fg == UNSET && self[Scrollbar].fg != UNSET { Scrollbar } else { PreviewBorder };
         for (slot, from) in [(Separator, Border), (Scrollbar, Border), (Disabled, Info)] {
             let from = self[from];
             let style = &mut self.slots[slot as usize];
             if style.fg == UNSET {
                 style.fg = from.fg;
+            }
+        }
+        // the preview takes after the list, its frame after the borders
+        for (slot, from) in [(Preview, Normal), (PreviewBorder, Border), (PreviewScrollbar, scrollbar)] {
+            let from = self[from];
+            let style = &mut self.slots[slot as usize];
+            if style.fg == UNSET {
+                style.fg = from.fg;
+                style.attr |= from.attr;
+            }
+            if style.bg == UNSET && slot == Preview {
+                style.bg = from.bg;
             }
         }
         for style in &mut self.slots {
