@@ -20,20 +20,29 @@ fn filter(opts: &Opts, query: &[u8]) -> Result<ExitCode, String> {
         return Err("no input to filter (pipe candidates to fzf -f)".into());
     }
     let pattern = Pattern::new(opts, query);
-    let blocks = search::search(opts, &pattern, stdin.lock()).map_err(|e| format!("cannot read the input: {e}"))?;
-    let mut out = io::stdout().lock();
-    let mut print = || {
-        if opts.print_query {
-            out.write_all(query)?;
-            out.write_all(if opts.print0 { b"\0" } else { b"\n" })?;
+    let cannot_read = |e| format!("cannot read the input: {e}");
+    let echo = || -> io::Result<()> {
+        if !opts.print_query {
+            return Ok(());
         }
-        search::print(opts, &pattern, &blocks, &mut out)
+        let mut out = io::stdout().lock();
+        out.write_all(query)?;
+        out.write_all(if opts.print0 { b"\0" } else { b"\n" })?;
+        out.flush()
     };
-    match print() {
-        Err(e) if e.kind() != io::ErrorKind::BrokenPipe => return Err(format!("cannot write: {e}")),
-        _ => {}
-    }
-    Ok(ExitCode::from(if search::count(&blocks) == 0 { 1 } else { 0 }))
+    let written = |result: io::Result<()>| match result {
+        Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(format!("cannot write: {e}")),
+        _ => Ok(()),
+    };
+    let found = if search::streams(opts, &pattern) {
+        written(echo())?;
+        search::stream(opts, &pattern, stdin.lock()).map_err(cannot_read)?
+    } else {
+        let blocks = search::search(opts, &pattern, stdin.lock()).map_err(cannot_read)?;
+        written(echo().and_then(|()| search::print(opts, &pattern, &blocks, &mut io::stdout().lock())))?;
+        search::count(&blocks)
+    };
+    Ok(ExitCode::from(if found == 0 { 1 } else { 0 }))
 }
 
 fn run() -> Result<ExitCode, String> {

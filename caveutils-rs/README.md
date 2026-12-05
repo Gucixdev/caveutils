@@ -17,6 +17,10 @@ fzf/bench                      # time against both
 
 It does not replace the installed `fzf` yet: without `-f` it only says that the interface is not ported.
 
+On one machine (12 threads, 1,000,000 paths of 28 MB, 2026-12-05) filter mode took 14-66 ms where the original took
+68-1690 ms, with the same output; the closest case was a two-word fuzzy query over 250,000 long log lines, 154 ms to
+418 ms. `fzf/bench` repeats it.
+
 Not ported: the interface, regular expression delimiters (`-d '[:/]'`) and `--with-nth` templates; the last two are
 refused with a message. `--header-lines` is ignored by `-f`, as in the C version.
 

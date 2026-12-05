@@ -2,8 +2,8 @@
 //! no list of items; a result is a place in its block.
 
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
-use std::io::{self, Read, Write};
+use std::collections::{BTreeMap, BinaryHeap};
+use std::io::{self, ErrorKind, Read, Write};
 use std::sync::{Mutex, mpsc};
 
 use crate::ansi;
@@ -47,14 +47,27 @@ fn rank_block(opts: &Opts, pattern: &Pattern, data: Vec<u8>, work: &mut Work) ->
 }
 
 /// Cuts the input into blocks that end after a separator and hands them out. A block is longer than `BLOCK` only when a
-/// line is.
-fn read_blocks(mut input: impl Read, separator: u8, mut send: impl FnMut(Vec<u8>)) -> io::Result<()> {
+/// line is. With `eager` the whole lines of every single read are handed out at once, without waiting for more.
+fn read_blocks(mut input: impl Read, separator: u8, eager: bool, mut send: impl FnMut(Vec<u8>)) -> io::Result<()> {
+    let mut chunk = vec![0; if eager { BLOCK } else { 0 }];
     let mut rest = Vec::new();
     loop {
         let mut block = std::mem::take(&mut rest);
         let old = block.len();
-        block.reserve(BLOCK);
-        if (&mut input).take(BLOCK as u64).read_to_end(&mut block)? == 0 {
+        let got = if eager {
+            let n = loop {
+                match input.read(&mut chunk) {
+                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                    other => break other?,
+                }
+            };
+            block.extend_from_slice(&chunk[..n]);
+            n
+        } else {
+            block.reserve(BLOCK);
+            (&mut input).take(BLOCK as u64).read_to_end(&mut block)?
+        };
+        if got == 0 {
             if !block.is_empty() {
                 send(block);
             }
@@ -73,40 +86,83 @@ fn read_blocks(mut input: impl Read, separator: u8, mut send: impl FnMut(Vec<u8>
     }
 }
 
-/// Reads all of the input and ranks it. The blocks come back in the order they should be merged.
-pub fn search(opts: &Opts, pattern: &Pattern, input: impl Read) -> io::Result<Vec<Block>> {
+/// Reads on this thread and ranks on all processors; `done` gets every block with its number, in no particular order.
+fn rank_all(opts: &Opts, pattern: &Pattern, input: impl Read, eager: bool, done: impl Fn(usize, Block) + Sync) -> io::Result<()> {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let (tx, rx) = mpsc::sync_channel::<(usize, Vec<u8>)>(threads * 2);
     let rx = Mutex::new(rx);
-    let mut done: Vec<(usize, Block)> = std::thread::scope(|s| {
-        let workers: Vec<_> = (0..threads)
-            .map(|_| {
-                s.spawn(|| {
-                    let mut work = Work::default();
-                    let mut done = Vec::new();
-                    loop {
-                        // the lock is held only while waiting for the next block
-                        let next = rx.lock().expect("a search thread failed").recv();
-                        let Ok((n, data)) = next else { return done };
-                        done.push((n, rank_block(opts, pattern, data, &mut work)));
-                    }
-                })
-            })
-            .collect();
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                let mut work = Work::default();
+                loop {
+                    // the lock is held only while waiting for the next block
+                    let next = rx.lock().expect("a search thread failed").recv();
+                    let Ok((n, data)) = next else { return };
+                    done(n, rank_block(opts, pattern, data, &mut work));
+                }
+            });
+        }
         let mut n = 0;
-        let read = read_blocks(input, if opts.read0 { 0 } else { b'\n' }, |block| {
+        let read = read_blocks(input, if opts.read0 { 0 } else { b'\n' }, eager, |block| {
             tx.send((n, block)).expect("every search thread has gone");
             n += 1;
         });
         drop(tx);
-        let done: Vec<_> = workers.into_iter().flat_map(|w| w.join().expect("a search thread failed")).collect();
-        read.map(|()| done)
-    })?;
+        read
+    })
+}
+
+/// Reads all of the input and ranks it. The blocks come back in the order they should be merged.
+pub fn search(opts: &Opts, pattern: &Pattern, input: impl Read) -> io::Result<Vec<Block>> {
+    let done = Mutex::new(Vec::new());
+    rank_all(opts, pattern, input, false, |n, block| done.lock().expect("a search thread failed").push((n, block)))?;
+    let mut done = done.into_inner().expect("a search thread failed");
     done.sort_unstable_by_key(|d| d.0);
     if opts.tac {
         done.reverse();
     }
     Ok(done.into_iter().map(|d| d.1).collect())
+}
+
+/// Whether matches can be printed while the input is still arriving: nothing has to be put in order.
+pub fn streams(opts: &Opts, pattern: &Pattern) -> bool {
+    !opts.tac && !pattern.sorts()
+}
+
+/// Prints the matches to standard output as the input arrives and counts them. Ends the process when it cannot write:
+/// the reader may be waiting for input that never ends.
+pub fn stream(opts: &Opts, pattern: &Pattern, input: impl Read) -> io::Result<usize> {
+    let (tx, rx) = mpsc::sync_channel::<(usize, Block)>(64);
+    std::thread::scope(|s| {
+        let writer = s.spawn(move || {
+            let mut out = io::stdout().lock();
+            let mut early = BTreeMap::new();
+            let (mut next, mut found) = (0, 0);
+            for (n, block) in rx {
+                early.insert(n, block);
+                while let Some(block) = early.remove(&next) {
+                    next += 1;
+                    if block.hits.is_empty() {
+                        continue;
+                    }
+                    found += block.hits.len();
+                    match print(opts, pattern, std::slice::from_ref(&block), &mut out) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == ErrorKind::BrokenPipe => std::process::exit(0),
+                        Err(e) => {
+                            eprintln!("fzf: cannot write: {e}");
+                            std::process::exit(2);
+                        }
+                    }
+                }
+            }
+            found
+        });
+        let read = rank_all(opts, pattern, input, true, move |n, block| tx.send((n, block)).expect("the writer has gone"));
+        let found = writer.join().expect("the writer failed");
+        read.map(|()| found)
+    })
 }
 
 pub fn count(blocks: &[Block]) -> usize {

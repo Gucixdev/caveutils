@@ -6,4 +6,12 @@ cd "$(dirname "$0")/.."
 cargo test --offline -q
 cargo build --release --offline -q
 BIN="$PWD/target/release/fzf" sh ../src/tests/fzf
+# with --no-sort a match comes out while the input is still open
+first=$({ echo ab; sleep 3; echo cd; } 2>/dev/null | timeout 1 target/release/fzf -f a +s | head -n 1)
+[ "$first" = ab ] || { echo "FAIL: --no-sort waited for the end of the input"; exit 1; }
+# and it ends when nobody reads any more, though the input never does
+status=0
+yes | timeout 5 sh -c 'target/release/fzf -f y +s | head -n 1' > /dev/null || status=$?
+[ "$status" = 0 ] || { echo "FAIL: --no-sort did not end after its reader had gone"; exit 1; }
+echo "streaming passed"
 fzf/difftest

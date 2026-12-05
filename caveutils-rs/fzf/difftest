@@ -31,7 +31,7 @@ OPTS = [[], ["-e"], ["-i"], ["+i"], ["+x"], ["+x", "-e"], ["--tac"], ["--no-sort
         ["--tiebreak=begin"], ["--tiebreak=end"], ["--tiebreak=chunk"], ["--tiebreak=pathname"], ["--tiebreak=length,begin"],
         ["--tiebreak=end,index"], ["--scheme=path"], ["--scheme=history"], ["-n1"], ["-n2.."], ["-n-1"], ["-n..-2"],
         ["-d/", "-n2"], ["-d/", "-n-1"], ["-d:", "-n1,3"], ["-d/", "--with-nth=2.."], ["--with-nth=2,1"], ["--ansi"],
-        ["--scheme=path", "--tac"], ["--read0", "--print0"]]
+        ["--scheme=path", "--tac"], ["--read0", "--print0"], ["+s", "--print-query"]]
 LIMIT = 20
 def run(b, args, data):
     p = subprocess.run([b] + args, input=data, capture_output=True, env=env, timeout=LIMIT)

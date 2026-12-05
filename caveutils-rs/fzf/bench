@@ -3,7 +3,7 @@
 #
 #   fzf/bench [BINARY...]      default: this Rust build, ~/.local/bin/fzf (C), /usr/bin/fzf (Go)
 #
-# Env: LINES_N (default 1000000), RUNS (default 7), BENCH_DIR (default ${TMPDIR:-/tmp}/fzf-bench, kept for reuse).
+# Env: LINES_N (default 1000000), RUNS (default 7), PIPE=1 (feed through a pipe instead of from the file), BENCH_DIR (default ${TMPDIR:-/tmp}/fzf-bench, kept for reuse).
 # Fails when the binaries do not print the same bytes.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -29,13 +29,19 @@ bench() { # input query options...
 		i=0
 		while [ $i -lt "$runs" ]; do
 			s=$(date +%s%N)
-			"$b" -f "$q" "$@" < "$input" > "$dir/out" || [ $? -eq 1 ]
+			if [ -n "${PIPE:-}" ]; then
+				cat "$input" | "$b" -f "$q" "$@" > "$dir/out" || [ $? -eq 1 ]
+			else
+				"$b" -f "$q" "$@" < "$input" > "$dir/out" || [ $? -eq 1 ]
+			fi
 			t=$(( ($(date +%s%N) - s) / 1000000 ))
 			if [ -z "$best" ] || [ "$t" -lt "$best" ]; then best=$t; fi
 			i=$((i + 1))
 		done
-		rss=-
-		[ ! -x /usr/bin/time ] || rss=$({ /usr/bin/time -f %M "$b" -f "$q" "$@" < "$input" > /dev/null; } 2>&1 | tail -1 | awk '{ printf "%d", $1 / 1024 }')
+		# peak memory; a figure under about 15 MB is the measuring python itself
+		rss=$(python3 -I -c 'import os, subprocess, sys
+p = subprocess.Popen(sys.argv[2:], stdin=open(sys.argv[1]), stdout=subprocess.DEVNULL)
+print(os.wait4(p.pid, 0)[2].ru_maxrss // 1024)' "$input" "$b" -f "$q" "$@" 2>/dev/null) || rss=-
 		sum=$(cksum < "$dir/out")
 		if [ -z "$first" ]; then first=$sum; elif [ "$sum" != "$first" ]; then status=1; echo "DIFFERENT OUTPUT:"; fi
 		name=$(basename "$input")
