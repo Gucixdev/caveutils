@@ -1,12 +1,14 @@
-//! The command line and `FZF_DEFAULT_OPTS`. Search options are honoured; the options of the interface are accepted
-//! and, until the interface is ported, ignored. Ported from `fzf/opts.c`.
+//! The command line and `FZF_DEFAULT_OPTS`. Options of parts of fzf that are not ported are accepted: the filter
+//! ignores them, the interface names the first one and refuses to start. Ported from `fzf/opts.c`.
 
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 
 use crate::algo::Scheme;
+use crate::keys::{self, Key};
+use crate::theme::Theme;
 
-pub const VERSION: &str = "0.74.4-rs (fzf-compatible, filter mode only so far)";
+pub const VERSION: &str = "0.74.4-rs (fzf-compatible)";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Case {
@@ -37,7 +39,83 @@ pub enum Delim {
     Str(Vec<u8>),
 }
 
+/// A piece of what `--accept-nth` prints.
+pub enum Part {
+    Text(Vec<u8>),
+    Fields(Vec<Field>),
+    /// The number of the line, from 0.
+    Index,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Layout {
+    Default,
+    Reverse,
+    ReverseList,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Info {
+    Default,
+    Inline,
+    InlineRight,
+    Right,
+    Hidden,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Height {
+    pub value: usize,
+    pub percent: bool,
+    /// `~`: no more rows than there are lines to show.
+    pub fit: bool,
+    /// `-N`: all rows of the terminal but N.
+    pub short_of: bool,
+}
+
 pub struct Opts {
+    pub query: Vec<u8>,
+    pub select_1: bool,
+    pub exit_0: bool,
+    pub sync: bool,
+    pub expect: Vec<(Key, String)>,
+    pub tabstop: usize,
+    /// How many lines can be chosen; 0 without `--multi`.
+    pub multi: usize,
+    pub mouse: bool,
+    pub cycle: bool,
+    pub keep_right: bool,
+    pub hscroll: bool,
+    pub hscroll_off: usize,
+    pub scroll_off: usize,
+    pub layout: Layout,
+    pub height: Option<Height>,
+    /// Rows, and whether they are rows of the list (`10+`).
+    pub min_height: (usize, bool),
+    pub info: Info,
+    pub info_prefix: Option<String>,
+    pub prompt: String,
+    pub pointer: Option<String>,
+    pub marker: Option<String>,
+    pub gutter: Option<String>,
+    pub ellipsis: Option<String>,
+    pub scrollbar: Option<String>,
+    pub separator: Option<String>,
+    pub header: Option<Vec<u8>>,
+    pub header_lines: usize,
+    pub header_first: bool,
+    pub footer: Option<Vec<u8>>,
+    pub footer_rule: bool,
+    pub no_input: bool,
+    pub colors: Vec<String>,
+    pub no_color: bool,
+    pub highlight_line: bool,
+    pub unicode: bool,
+    pub bold: bool,
+    pub ghost: String,
+    pub accept_nth: Vec<Part>,
+    /// Options given that ask for something not ported yet.
+    pub unported: Vec<&'static str>,
     pub extended: bool,
     pub fuzzy: bool,
     pub algo_v1: bool,
@@ -67,10 +145,18 @@ pub enum Parsed {
     Say(&'static str),
 }
 
-const HELP: &str = "usage: fzf -f QUERY [options] < candidates
+const HELP: &str = "usage: fzf [options] < candidates
 
-Only the non-interactive filter is ported so far. Search options: -x -e -i +i --smart-case --literal --scheme --algo
--n/--nth --with-nth -d/--delimiter --tac +s/--no-sort --tiebreak -f/--filter --print-query --read0 --print0 --ansi";
+Search:    -x -e -i +i --smart-case --literal --scheme --algo -n/--nth --with-nth -d/--delimiter --tac +s/--no-sort
+           --tiebreak
+Interface: -q/--query -1/--select-1 -0/--exit-0 --sync -m/--multi[=N] --cycle --no-mouse --expect --layout --reverse
+           --height --min-height --info --inline-info --prompt --pointer --marker --gutter --ellipsis --ghost
+           --separator --scrollbar --header --header-lines --header-first --footer --footer-border=line|none --no-input
+           --color --no-color --highlight-line --no-bold --no-unicode --tabstop --keep-right --no-hscroll --hscroll-off
+           --scroll-off
+Other:     -f/--filter --print-query --accept-nth --read0 --print0 --ansi
+
+Not ported yet: --preview --bind --border and the other frames, --margin --padding --wrap --track --history --listen";
 
 #[derive(Clone, Copy)]
 enum Arg {
@@ -101,6 +187,7 @@ const INTERFACE: &[(&str, char, Arg)] = &[
     ("tmux", '\0', Arg::Maybe), ("walker", '\0', Arg::One), ("walker-root", '\0', Arg::One), ("walker-skip", '\0', Arg::One),
     ("pointer-size", '\0', Arg::One), ("gutter", '\0', Arg::One), ("raw", '\0', Arg::None), ("jump-labels", '\0', Arg::One),
     ("no-preview", '\0', Arg::None), ("bash", '\0', Arg::None), ("zsh", '\0', Arg::None), ("fish", '\0', Arg::None),
+    ("input", '\0', Arg::None),
 ];
 
 const SEARCH: &[(&str, char, Arg)] = &[
@@ -153,6 +240,59 @@ fn delimiter(value: &[u8]) -> Result<Delim, String> {
     Ok(Delim::Str(d))
 }
 
+fn number(name: &str, value: &str) -> Result<usize, String> {
+    value.parse().map_err(|_| format!("invalid value for --{name}: {value}"))
+}
+
+fn height(value: &str) -> Result<Height, String> {
+    let invalid = || format!("invalid height: {value}");
+    let (rest, fit) = value.strip_prefix('~').map_or((value, false), |r| (r, true));
+    let (rest, short_of) = rest.strip_prefix('-').map_or((rest, false), |r| (r, true));
+    let (rest, percent) = rest.strip_suffix('%').map_or((rest, false), |r| (r, true));
+    let value: usize = rest.parse().map_err(|_| invalid())?;
+    if (percent && value > 100) || (fit && short_of) {
+        return Err(invalid());
+    }
+    Ok(Height { value, percent, fit, short_of })
+}
+
+/// `--accept-nth`: field expressions, or a text with `{...}` places for field expressions and `{n}`.
+fn template(spec: &str) -> Result<Vec<Part>, String> {
+    if !spec.contains('{') {
+        return Ok(vec![Part::Fields(fields(spec)?)]);
+    }
+    let mut parts = Vec::new();
+    let mut text = String::new();
+    let mut rest = spec;
+    while let Some(open) = rest.find('{') {
+        let place = rest[open + 1..].find('}').map(|close| &rest[open + 1..open + 1 + close]);
+        let part = place.and_then(|p| match p {
+            "n" => Some(Part::Index),
+            "" => None,
+            _ => fields(p).ok().map(Part::Fields),
+        });
+        text.push_str(&rest[..open]);
+        match (part, place) {
+            (Some(part), Some(place)) => {
+                if !text.is_empty() {
+                    parts.push(Part::Text(std::mem::take(&mut text).into_bytes()));
+                }
+                parts.push(part);
+                rest = &rest[open + place.len() + 2..];
+            }
+            _ => {
+                text.push('{');
+                rest = &rest[open + 1..];
+            }
+        }
+    }
+    text.push_str(rest);
+    if !text.is_empty() {
+        parts.push(Part::Text(text.into_bytes()));
+    }
+    Ok(parts)
+}
+
 fn tiebreak(value: &str) -> Result<Vec<Crit>, String> {
     let mut out = vec![Crit::Score];
     for name in value.split(',').filter(|s| !s.is_empty()) {
@@ -176,6 +316,45 @@ fn tiebreak(value: &str) -> Result<Vec<Crit>, String> {
 impl Opts {
     fn new() -> Opts {
         Opts {
+            query: Vec::new(),
+            select_1: false,
+            exit_0: false,
+            sync: false,
+            expect: Vec::new(),
+            tabstop: 8,
+            multi: 0,
+            mouse: true,
+            cycle: false,
+            keep_right: false,
+            hscroll: true,
+            hscroll_off: 10,
+            scroll_off: 3,
+            layout: Layout::Default,
+            height: None,
+            min_height: (10, true),
+            info: Info::Default,
+            info_prefix: None,
+            prompt: "> ".into(),
+            pointer: None,
+            marker: None,
+            gutter: None,
+            ellipsis: None,
+            scrollbar: None,
+            separator: None,
+            header: None,
+            header_lines: 0,
+            header_first: false,
+            footer: None,
+            footer_rule: true,
+            no_input: false,
+            colors: Vec::new(),
+            no_color: false,
+            highlight_line: false,
+            unicode: true,
+            bold: true,
+            ghost: String::new(),
+            accept_nth: Vec::new(),
+            unported: Vec::new(),
             extended: true,
             fuzzy: true,
             algo_v1: false,
@@ -234,9 +413,124 @@ impl Opts {
             "read0" => self.read0 = !negated,
             "print0" => self.print0 = !negated,
             "ansi" => self.ansi = !negated,
+            "accept-nth" => self.accept_nth = if negated { Vec::new() } else { template(&text)? },
+            "header-lines" => self.header_lines = if negated { 0 } else { number(name, &text)? },
+            "query" => self.query = value.to_vec(),
+            "select-1" => self.select_1 = !negated,
+            "exit-0" => self.exit_0 = !negated,
+            "sync" => self.sync = !negated,
+            "expect" if negated => self.expect.clear(),
+            "expect" => {
+                for key in text.split(',').filter(|k| !k.is_empty()) {
+                    let parsed = keys::parse_name(key).ok_or_else(|| format!("unsupported key: {key}"))?;
+                    self.expect.push((parsed, key.to_string()));
+                }
+            }
+            "tabstop" => self.tabstop = number(name, &text)?.clamp(1, 1000),
+            "multi" => {
+                self.multi = match &*text {
+                    _ if negated => 0,
+                    "" => usize::MAX,
+                    n => number(name, n)?,
+                }
+            }
+            "mouse" => self.mouse = !negated,
+            "cycle" => self.cycle = !negated,
+            "keep-right" => self.keep_right = !negated,
+            "hscroll" => self.hscroll = !negated,
+            "hscroll-off" => self.hscroll_off = number(name, &text)?,
+            "scroll-off" => self.scroll_off = number(name, &text)?,
+            "layout" => {
+                self.layout = match &*text {
+                    "default" => Layout::Default,
+                    "reverse" => Layout::Reverse,
+                    "reverse-list" => Layout::ReverseList,
+                    _ => return Err(format!("invalid layout: {text} (expected: default / reverse / reverse-list)")),
+                }
+            }
+            "reverse" => self.layout = if negated { Layout::Default } else { Layout::Reverse },
+            "height" => self.height = if negated { None } else { Some(height(&text)?) },
+            "min-height" => {
+                let (rows, of_list) = text.strip_suffix('+').map_or((&*text, false), |t| (t, true));
+                self.min_height = (number(name, rows)?, of_list);
+            }
+            "info" if negated => self.info = Info::Hidden,
+            "info" => {
+                let (style, prefix) = text.split_once(':').map_or((&*text, None), |(s, p)| (s, Some(p)));
+                self.info = match style {
+                    "default" => Info::Default,
+                    "inline" => Info::Inline,
+                    "inline-right" => Info::InlineRight,
+                    "right" => Info::Right,
+                    "hidden" => Info::Hidden,
+                    _ => return Err(format!("invalid info style: {text} (expected: default|right|hidden|inline[-right][:PREFIX])")),
+                };
+                self.info_prefix = prefix.map(str::to_string);
+            }
+            "inline-info" => self.info = if negated { Info::Default } else { Info::Inline },
+            "prompt" => self.prompt = text.into_owned(),
+            "pointer" => self.pointer = Some(text.into_owned()),
+            "marker" => self.marker = Some(text.into_owned()),
+            "gutter" => self.gutter = Some(text.into_owned()),
+            "ellipsis" => self.ellipsis = Some(text.into_owned()),
+            "ghost" => self.ghost = if negated { String::new() } else { text.into_owned() },
+            "scrollbar" if negated => self.scrollbar = Some(String::new()),
+            "scrollbar" => self.scrollbar = (!value.is_empty()).then(|| text.chars().take(1).collect()),
+            "separator" if negated => self.separator = Some(String::new()),
+            "separator" => self.separator = Some(text.into_owned()),
+            "header" => self.header = (!negated).then(|| value.to_vec()),
+            "header-first" => self.header_first = !negated,
+            "footer" => self.footer = (!negated).then(|| value.to_vec()),
+            "no-input" => self.no_input = !negated,
+            "input" => self.no_input = negated,
+            "color" if negated => self.no_color = true,
+            "color" => {
+                Theme::dark().apply(&text)?;
+                // naming colours again after --no-color brings them back
+                self.no_color = false;
+                self.colors.push(text.into_owned());
+            }
+            "highlight-line" => self.highlight_line = !negated,
+            "unicode" => self.unicode = !negated,
+            "bold" => self.bold = !negated,
+            "footer-border" => {
+                self.footer_rule = !negated && value != b"none";
+                self.refuse("footer-border", !negated && !matches!(value, b"none" | b"line"));
+            }
+            "border" => self.refuse("border", !negated && value != b"none"),
+            "list-border" => self.refuse("list-border", !negated && value != b"none"),
+            "input-border" => self.refuse("input-border", !negated && value != b"none"),
+            "header-border" => self.refuse("header-border", !negated && value != b"none"),
+            "margin" => self.refuse("margin", !negated && value != b"0"),
+            "padding" => self.refuse("padding", !negated && value != b"0"),
+            "style" => self.refuse("style", !negated && value != b"default"),
+            "preview" => self.refuse("preview", !negated && !value.is_empty()),
+            "disabled" => self.refuse("disabled", !negated),
+            "track" => self.refuse("track", !negated),
+            "id-nth" => self.refuse("id-nth", !negated),
+            "wrap" => self.refuse("wrap", !negated),
+            "gap" => self.refuse("gap", !negated),
+            "history" => self.refuse("history", !negated),
+            "bind" => self.refuse("bind", !negated),
+            "hints" => self.refuse("hints", !negated),
+            "listen" => self.refuse("listen", !negated),
+            "raw" => self.refuse("raw", !negated),
+            "filepath-word" => self.refuse("filepath-word", !negated),
+            "black" => self.refuse("black", !negated),
+            "bash" => self.refuse("bash", true),
+            "zsh" => self.refuse("zsh", true),
+            "fish" => self.refuse("fish", true),
+            // what is left changes nothing without the parts above, or nothing here at all
             _ => {}
         }
         Ok(())
+    }
+
+    fn refuse(&mut self, name: &'static str, asked: bool) {
+        self.unported.retain(|&n| n != name);
+        if asked {
+            self.unported.push(name);
+        }
     }
 
     /// Values that follow from several options.
@@ -301,8 +595,14 @@ fn apply(opts: &mut Opts, args: &[Vec<u8>]) -> Result<Option<&'static str>, Stri
         } else {
             return Err(unknown());
         };
+        // the number after --multi or -m may stand alone
+        let counted = name == "multi" && !negated && args.get(i).is_some_and(|a| !a.is_empty() && a.iter().all(u8::is_ascii_digit));
         let value: &[u8] = match (kind, glued) {
             (_, Some(v)) => v,
+            _ if counted => {
+                i += 1;
+                &args[i - 1]
+            }
             // "--no-color" and its like take nothing
             (Arg::One, None) if !negated => {
                 let next = args.get(i).ok_or_else(|| format!("option requires an argument: {shown}"))?;

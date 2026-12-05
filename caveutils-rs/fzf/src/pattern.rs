@@ -4,8 +4,8 @@
 use std::ops::Range;
 
 use crate::algo::{Kind, Needle, Scoring, Scratch, Sym, has_subsequence, is_space, leading_spaces, lower, normalize_char, trailing_spaces};
-use crate::ansi;
-use crate::opts::{Case, Crit, Delim, Field, Opts};
+use crate::ansi::{self, Span};
+use crate::opts::{Case, Crit, Delim, Field, Opts, Part};
 
 /// Decodes UTF-8 the way the C version does: every byte that is not part of a valid character becomes one U+FFFD.
 pub fn decode_into(bytes: &[u8], out: &mut Vec<char>) {
@@ -242,6 +242,102 @@ impl<'o> Pattern<'o> {
             (vec![vec![Term { kind, inverse: false, case_sensitive, normalize, chars }]], true)
         };
         Pattern { opts, scoring: Scoring::new(opts.scheme), sets, sortable }
+    }
+
+    /// Whether there is nothing to look for, so that every line matches.
+    pub fn is_empty(&self) -> bool {
+        self.sets.is_empty()
+    }
+
+    /// The text of a line as the interface shows it (the same as what is matched), and its colours.
+    pub fn display(&self, line: &[u8], out: &mut Vec<u8>) -> Vec<Span> {
+        out.clear();
+        if self.opts.with_nth.is_empty() {
+            out.extend_from_slice(line);
+        } else {
+            let chars = decode(line);
+            let tokens = tokenize(line, &chars, &self.opts.delim);
+            let joined: String = transform(&tokens, &self.opts.with_nth).into_iter().flat_map(|r| chars[r].iter()).collect();
+            out.extend_from_slice(joined.as_bytes());
+        }
+        let mut spans = Vec::new();
+        if self.opts.ansi && out.contains(&0x1b) {
+            (*out, spans) = ansi::extract(out);
+        }
+        if !self.opts.with_nth.is_empty() {
+            while matches!(out.last(), Some(b' ' | b'\t')) {
+                out.pop();
+            }
+        }
+        spans
+    }
+
+    /// What is printed for a chosen line, the `index`th of the input: the line itself or its `--accept-nth` parts.
+    pub fn accepted(&self, line: &[u8], index: usize, out: &mut Vec<u8>) {
+        let stripped;
+        let line = if self.opts.ansi && line.contains(&0x1b) {
+            stripped = ansi::strip(line);
+            &stripped[..]
+        } else {
+            line
+        };
+        if self.opts.accept_nth.is_empty() {
+            out.extend_from_slice(line);
+            return;
+        }
+        let chars = decode(line);
+        let tokens = tokenize(line, &chars, &self.opts.delim);
+        for part in &self.opts.accept_nth {
+            match part {
+                Part::Text(text) => out.extend_from_slice(text),
+                Part::Index => out.extend_from_slice(index.to_string().as_bytes()),
+                Part::Fields(fields) => {
+                    let joined: String = transform(&tokens, fields).into_iter().flat_map(|r| chars[r].iter()).collect();
+                    let trimmed = match &self.opts.delim {
+                        Delim::Awk => joined.trim_end_matches([' ', '\t', '\n']).as_bytes(),
+                        Delim::Str(d) => joined.as_bytes().strip_suffix(&d[..]).unwrap_or(joined.as_bytes()),
+                    };
+                    out.extend_from_slice(trimmed);
+                }
+            }
+        }
+    }
+
+    /// The characters of a shown text that matched, in order, into `out`. Returns where the last match ends.
+    pub fn positions(&self, text: &[u8], work: &mut Work, out: &mut Vec<usize>) -> usize {
+        out.clear();
+        if self.sets.is_empty() {
+            return 0;
+        }
+        let Work { scratch, chars, .. } = work;
+        decode_into(text, chars);
+        let chars = &chars[..];
+        let whole = [0..chars.len()];
+        let chosen;
+        let fields: &[Range<usize>] = if self.opts.nth.is_empty() {
+            &whole
+        } else {
+            chosen = self.fields(text, chars);
+            &chosen
+        };
+        let mut last = 0;
+        for set in &self.sets {
+            for term in set.iter().filter(|t| !t.inverse) {
+                let end = fields.iter().find_map(|f| {
+                    let before = out.len();
+                    let m = self.scoring.positions(term.kind, self.opts.forward, &chars[f.clone()], term.needle(), scratch, out)?;
+                    out[before..].iter_mut().for_each(|p| *p += f.start);
+                    Some(m.end + f.start)
+                });
+                if let Some(end) = end {
+                    last = last.max(end);
+                    break;
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        last
     }
 
     /// Whether results are to be put in order of rank.

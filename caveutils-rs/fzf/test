@@ -14,4 +14,43 @@ status=0
 yes | timeout 5 sh -c 'target/release/fzf -f y +s | head -n 1' > /dev/null || status=$?
 [ "$status" = 0 ] || { echo "FAIL: --no-sort did not end after its reader had gone"; exit 1; }
 echo "streaming passed"
+# --header-lines and --accept-nth, byte for byte and with the same exit code as the original
+GO=${GO_FZF:-/usr/bin/fzf}
+checked=0
+same() {
+	input=$1
+	shift
+	ours=$(printf "$input" | FZF_DEFAULT_OPTS= target/release/fzf "$@" | od -c; echo)
+	theirs=$(printf "$input" | FZF_DEFAULT_OPTS= "$GO" "$@" | od -c; echo)
+	a=0; printf "$input" | FZF_DEFAULT_OPTS= target/release/fzf "$@" > /dev/null || a=$?
+	b=0; printf "$input" | FZF_DEFAULT_OPTS= "$GO" "$@" > /dev/null || b=$?
+	[ "$ours" = "$theirs" ] && [ "$a" = "$b" ] || { echo "FAIL: $* on $input: $a $ours / $b $theirs"; exit 1; }
+	checked=$((checked + 1))
+}
+lines='h x\na b\nc d\n'
+same "$lines" -f '' --header-lines=1
+same "$lines" -f a --header-lines=1
+same "$lines" -f h --header-lines=1
+same "$lines" -f '' --header-lines=1 --tac
+same "$lines" -f '' --header-lines=5
+same "$lines" -f a --header-lines=1 --accept-nth=2
+same "$lines" -f '' --accept-nth=2 --expect=a --print-query
+same "$lines" -f '' --header-lines=1 --accept-nth='{2}-{1}|{n}'
+same "$lines" -f '' --accept-nth='{n}: {..}!' --tac
+same 'a:b:c\nd:e:f\n' -f '' -d : --accept-nth=1,2
+same 'a:b:c\nd:e:f\n' -f e -d : --accept-nth=2
+same 'a   b   c\n' -f '' --accept-nth=1..2
+same '\033[31mred\033[0m x\n' -f red --ansi --accept-nth=1
+same 'a b\0c d\0' -f c --read0 --print0 --accept-nth=2
+same 'one\ntwo\nthree' -f o --header-lines=1 +s
+many=$(seq 1 40000)
+for n in 1 3 20000; do
+	same "$many\n" -f 7 --header-lines=$n --accept-nth='{n} {1}'
+done
+echo "header lines and accepted fields: $checked like the original"
 fzf/difftest
+if command -v "${FEET:-feet}" > /dev/null; then
+	fzf/uitest
+else
+	echo "screens not compared: no feet"
+fi

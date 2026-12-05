@@ -1,0 +1,341 @@
+//! The search of the interface, on a thread of its own. Results are kept chunk by chunk: new input only costs the new
+//! chunks, a longer query only the lines that matched the shorter one, a shortened query nothing at all.
+
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+
+use crate::items::Chunk;
+use crate::opts::Opts;
+use crate::pattern::{Pattern, Work};
+use crate::term::Waker;
+
+/// Fewer lines than this are not worth starting threads for.
+const ALONE: usize = 20_000;
+/// How many hits the results of shorter queries may hold together before the oldest are dropped.
+const KEPT: usize = 8 << 20;
+
+#[derive(Clone, Copy)]
+struct Hit {
+    key: u64,
+    line: u32,
+}
+
+/// The lines of one chunk that matched.
+enum Hits {
+    All,
+    Some(Vec<Hit>),
+}
+
+impl Hits {
+    fn len(&self, chunk: &Chunk) -> usize {
+        match self {
+            Hits::All => chunk.len(),
+            Hits::Some(v) => v.len(),
+        }
+    }
+    fn held(&self) -> usize {
+        match self {
+            Hits::All => 0,
+            Hits::Some(v) => v.len(),
+        }
+    }
+}
+
+/// The matches of one query in the input read so far, put in order only as far as it is looked at.
+#[derive(Default)]
+pub struct Matches {
+    /// Which query this answers, by the number `Matcher::search` gave.
+    pub id: u64,
+    pub query: Vec<u8>,
+    pub found: usize,
+    /// How many lines were searched.
+    pub total: usize,
+    chunks: Vec<Arc<Chunk>>,
+    hits: Vec<Arc<Hits>>,
+    sorted: bool,
+    tac: bool,
+    /// Sorted results: the part of the order that is known, and the next candidate of every chunk.
+    order: Vec<(u32, u32)>,
+    heads: BinaryHeap<Reverse<(u64, usize, u32)>>,
+    /// Unsorted results: the number of matches before each chunk.
+    before: Vec<usize>,
+}
+
+impl Matches {
+    fn new(id: u64, query: Vec<u8>, chunks: Vec<Arc<Chunk>>, hits: Vec<Arc<Hits>>, sorted: bool, tac: bool) -> Matches {
+        let mut m = Matches { id, query, sorted, tac, ..Matches::default() };
+        for (c, (chunk, hit)) in chunks.iter().zip(&hits).enumerate() {
+            m.before.push(m.found);
+            m.found += hit.len(chunk);
+            m.total += chunk.len();
+            if let (true, Hits::Some(v)) = (sorted, &**hit) {
+                if let Some(first) = v.first() {
+                    m.heads.push(Reverse((first.key, m.rank_of_chunk(c, chunks.len()), 0)));
+                }
+            }
+        }
+        m.chunks = chunks;
+        m.hits = hits;
+        m
+    }
+
+    /// How many chunks of the input were searched.
+    pub fn chunks(&self) -> usize {
+        self.chunks.len()
+    }
+
+    /// Of equal keys the earlier chunk goes first, with `--tac` the later one. The mapping is its own inverse.
+    fn rank_of_chunk(&self, c: usize, count: usize) -> usize {
+        if self.tac { count - 1 - c } else { c }
+    }
+
+    /// The chunk and the line in it of the match at a place in the order.
+    fn locate(&mut self, at: usize) -> Option<(usize, usize)> {
+        if at >= self.found {
+            return None;
+        }
+        if self.sorted {
+            while self.order.len() <= at {
+                let Reverse((_, rank, n)) = self.heads.pop()?;
+                let c = self.rank_of_chunk(rank, self.chunks.len());
+                let Hits::Some(v) = &*self.hits[c] else { return None };
+                self.order.push((c as u32, v[n as usize].line));
+                if let Some(next) = v.get(n as usize + 1) {
+                    self.heads.push(Reverse((next.key, rank, n + 1)));
+                }
+            }
+            let (c, line) = self.order[at];
+            return Some((c as usize, line as usize));
+        }
+        let at = if self.tac { self.found - 1 - at } else { at };
+        // the last chunk that starts at or before the place; chunks without matches start where the next one does
+        let c = self.before.partition_point(|&b| b <= at) - 1;
+        let n = at - self.before[c];
+        let line = match &*self.hits[c] {
+            Hits::All => n,
+            Hits::Some(v) => v[n].line as usize,
+        };
+        Some((c, line))
+    }
+
+    /// The line at a place in the order and its number in the input.
+    pub fn get(&mut self, at: usize) -> Option<(usize, &[u8])> {
+        let (c, line) = self.locate(at)?;
+        let chunk = &self.chunks[c];
+        Some((chunk.first + line, chunk.line(line)))
+    }
+}
+
+struct Request {
+    id: u64,
+    query: Vec<u8>,
+    chunks: Vec<Arc<Chunk>>,
+}
+
+struct Remembered {
+    query: Vec<u8>,
+    hits: Vec<Arc<Hits>>,
+}
+
+/// Whether every line that matches `new` also matched `old`.
+fn narrows(opts: &Opts, old: &[u8], new: &[u8]) -> bool {
+    !old.is_empty() && new.starts_with(old) && (!opts.extended || !new.iter().any(|b| b"!|$\\".contains(b)))
+}
+
+fn rank_chunk(pattern: &Pattern, opts: &Opts, chunk: &Chunk, among: Option<&Hits>, work: &mut Work) -> Hits {
+    if pattern.is_empty() {
+        return Hits::All;
+    }
+    let mut hits = Vec::new();
+    let mut try_line = |line: usize| {
+        if let Some(key) = pattern.rank(chunk.line(line), work) {
+            hits.push(Hit { key, line: line as u32 });
+        }
+    };
+    match among {
+        Some(Hits::Some(v)) => {
+            // the earlier results are in order of rank; lines are to be tried in the order they came
+            let mut lines: Vec<u32> = v.iter().map(|h| h.line).collect();
+            lines.sort_unstable();
+            lines.iter().for_each(|&l| try_line(l as usize));
+        }
+        _ => (0..chunk.len()).for_each(&mut try_line),
+    }
+    if pattern.sorts() {
+        if opts.tac {
+            hits.reverse();
+        }
+        hits.sort_by_key(|h| h.key);
+    }
+    Hits::Some(hits)
+}
+
+/// None when another query was asked for in the meantime.
+fn answer(opts: &Opts, memory: &mut Vec<Remembered>, request: Request, latest: &AtomicU64) -> Option<Matches> {
+    let Request { id, query, chunks } = request;
+    let pattern = Pattern::new(opts, &query);
+    // only the results of queries that lead up to this one are of further use
+    memory.retain(|r| r.query == query || narrows(opts, &r.query, &query));
+    let base = memory.last();
+    let same = base.is_some_and(|r| r.query == query);
+
+    let mut hits: Vec<Option<Arc<Hits>>> = (0..chunks.len()).map(|c| base.filter(|_| same).and_then(|r| r.hits.get(c).cloned())).collect();
+    let todo: Vec<usize> = (0..chunks.len()).filter(|&c| hits[c].is_none()).collect();
+    let among = |c: usize| base.filter(|_| !same).and_then(|r| r.hits.get(c)).map(|h| &**h);
+    let canceled = || latest.load(Ordering::Relaxed) != id;
+    let cost: usize = if pattern.is_empty() { 0 } else { todo.iter().map(|&c| among(c).map_or(chunks[c].len(), |h| h.held())).sum() };
+
+    let threads = if cost < ALONE { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()).min(todo.len()) };
+    let next = AtomicUsize::new(0);
+    let done = Mutex::new(Vec::with_capacity(todo.len()));
+    let run = || {
+        let mut work = Work::default();
+        let mut mine = Vec::new();
+        while let Some(&c) = todo.get(next.fetch_add(1, Ordering::Relaxed)) {
+            if canceled() {
+                break;
+            }
+            mine.push((c, Arc::new(rank_chunk(&pattern, opts, &chunks[c], among(c), &mut work))));
+        }
+        done.lock().expect("a search thread failed").append(&mut mine);
+    };
+    if threads <= 1 {
+        run();
+    } else {
+        std::thread::scope(|s| {
+            for _ in 1..threads {
+                s.spawn(&run);
+            }
+            run();
+        });
+    }
+    if canceled() {
+        return None;
+    }
+    for (c, h) in done.into_inner().expect("a search thread failed") {
+        hits[c] = Some(h);
+    }
+    let hits: Vec<Arc<Hits>> = hits.into_iter().flatten().collect();
+    let sorted = pattern.sorts();
+
+    if same {
+        memory.pop();
+    }
+    memory.push(Remembered { query: query.clone(), hits: hits.clone() });
+    let mut held: usize = memory.iter().flat_map(|r| &r.hits).map(|h| h.held()).sum();
+    while held > KEPT && memory.len() > 1 {
+        held -= memory.remove(0).hits.iter().map(|h| h.held()).sum::<usize>();
+    }
+    Some(Matches::new(id, query, chunks, hits, sorted, opts.tac))
+}
+
+pub struct Matcher {
+    to: Sender<Request>,
+    pub results: Receiver<Matches>,
+    latest: Arc<AtomicU64>,
+    query: Vec<u8>,
+    id: u64,
+}
+
+impl Matcher {
+    pub fn start(opts: Arc<Opts>, waker: Waker) -> Matcher {
+        let (to, requests) = mpsc::channel::<Request>();
+        let (answers, results) = mpsc::channel();
+        let latest = Arc::new(AtomicU64::new(0));
+        let current = latest.clone();
+        std::thread::spawn(move || {
+            let mut memory = Vec::new();
+            while let Ok(mut request) = requests.recv() {
+                while let Ok(newer) = requests.try_recv() {
+                    request = newer;
+                }
+                if let Some(matches) = answer(&opts, &mut memory, request, &current) {
+                    if answers.send(matches).is_err() {
+                        return;
+                    }
+                    waker.wake();
+                }
+            }
+        });
+        Matcher { to, results, latest, query: Vec::new(), id: 0 }
+    }
+
+    /// Asks for the matches of a query. A search for another query is given up; one for the same query over less input
+    /// is allowed to finish. Returns the number the answer will carry.
+    pub fn search(&mut self, query: &[u8], chunks: &[Arc<Chunk>]) -> u64 {
+        if self.id == 0 || query != self.query {
+            self.id += 1;
+            self.query = query.to_vec();
+            self.latest.store(self.id, Ordering::Relaxed);
+        }
+        // the thread lives as long as the sending end does
+        let _ = self.to.send(Request { id: self.id, query: query.to_vec(), chunks: chunks.to_vec() });
+        self.id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::items;
+    use crate::opts::{self, Parsed};
+
+    fn options(args: &[&str]) -> Opts {
+        match opts::parse(None, args.iter().map(Into::into)) {
+            Ok(Parsed::Run(o)) => *o,
+            _ => panic!("bad options"),
+        }
+    }
+
+    fn chunks(parts: &[&str]) -> Vec<Arc<Chunk>> {
+        let mut first = 0;
+        parts
+            .iter()
+            .map(|p| {
+                let c = items::chunk(p.as_bytes(), first);
+                first += c.len();
+                Arc::new(c)
+            })
+            .collect()
+    }
+
+    fn listed(m: &mut Matches) -> Vec<String> {
+        (0..m.found).map(|i| String::from_utf8_lossy(m.get(i).expect("a match").1).into_owned()).collect()
+    }
+
+    fn ask(opts: &Opts, memory: &mut Vec<Remembered>, id: u64, query: &str, input: &[Arc<Chunk>]) -> Vec<String> {
+        let request = Request { id, query: query.as_bytes().to_vec(), chunks: input.to_vec() };
+        listed(&mut answer(opts, memory, request, &AtomicU64::new(id)).expect("not canceled"))
+    }
+
+    #[test]
+    fn order_across_chunks() {
+        let input = chunks(&["xxab\nzz\nab", "ab\nxab", "none"]);
+        for (args, query, want) in [
+            (&[][..], "ab", &["ab", "ab", "xab", "xxab"][..]),
+            (&["--tac"], "ab", &["ab", "ab", "xab", "xxab"]),
+            (&["--no-sort"], "ab", &["xxab", "ab", "ab", "xab"]),
+            (&["--tac", "--no-sort"], "", &["none", "xab", "ab", "ab", "zz", "xxab"]),
+            (&[], "", &["xxab", "zz", "ab", "ab", "xab", "none"]),
+        ] {
+            assert_eq!(ask(&options(args), &mut Vec::new(), 1, query, &input), want, "{args:?} {query:?}");
+        }
+    }
+
+    #[test]
+    fn remembered_results_give_the_same_answers() {
+        let opts = options(&[]);
+        let input = chunks(&["alpha\nbeta\ngamma", "delta\nepsilon\nbarbet"]);
+        let mut memory = Vec::new();
+        for (id, query) in ["b", "be", "bet", "be", "b", "ba", "", "a", "a !l"].iter().enumerate() {
+            // first over one chunk, then over both, as when input is still arriving
+            for upto in [1, 2] {
+                let got = ask(&opts, &mut memory, id as u64 + 1, query, &input[..upto]);
+                assert_eq!(got, ask(&opts, &mut Vec::new(), 1, query, &input[..upto]), "{query:?} {upto}");
+            }
+        }
+    }
+}

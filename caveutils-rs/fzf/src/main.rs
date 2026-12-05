@@ -1,12 +1,21 @@
-//! An fzf-compatible fuzzy finder, ported from the C version in `../fzf`. So far only the filter mode (`-f`).
+//! An fzf-compatible fuzzy finder, ported from the C version in `../fzf`.
 
 mod algo;
 mod ansi;
+mod draw;
+mod items;
+mod keys;
+mod matcher;
 mod normtab;
 mod opts;
 mod pattern;
 mod scan;
+mod screen;
 mod search;
+mod term;
+mod theme;
+mod ui;
+mod width;
 
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
@@ -55,7 +64,7 @@ fn run() -> Result<ExitCode, String> {
     };
     match &opts.filter {
         Some(query) => filter(&opts, query),
-        None => Err("the interactive interface is not ported yet; only -f QUERY works".into()),
+        None => ui::run(*opts),
     }
 }
 

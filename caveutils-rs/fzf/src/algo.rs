@@ -256,7 +256,7 @@ impl Scoring {
     /// the start it reports is the first possible one.
     pub fn run<S: Sym>(&self, kind: Kind, forward: bool, t: &[S], n: Needle, trace: bool, sc: &mut Scratch) -> Option<Match> {
         match kind {
-            Kind::Fuzzy => self.fuzzy_v2(forward, t, n, trace, sc),
+            Kind::Fuzzy => self.fuzzy_v2(forward, t, n, trace, sc, None),
             Kind::FuzzyV1 => self.fuzzy_v1(forward, t, n),
             Kind::Exact => self.exact(forward, false, t, n),
             Kind::Boundary => self.exact(forward, true, t, n),
@@ -264,6 +264,26 @@ impl Scoring {
             Kind::Suffix => self.suffix(t, n),
             Kind::Equal => self.equal(t, n),
         }
+    }
+
+    /// Like `run`, and appends the places of the characters that matched, for drawing them.
+    pub fn positions<S: Sym>(&self, kind: Kind, forward: bool, t: &[S], n: Needle, sc: &mut Scratch, out: &mut Vec<usize>) -> Option<Match> {
+        let before = out.len();
+        let m = match kind {
+            Kind::Fuzzy => self.fuzzy_v2(forward, t, n, true, sc, Some(out))?,
+            _ => self.run(kind, forward, t, n, false, sc)?,
+        };
+        // the other matchers, and the fuzzy one when it has nothing to walk back through
+        if out.len() == before {
+            let mut p = 0;
+            for i in m.start..m.end {
+                if p < n.chars.len() && fold(t[i].ch(), n) == n.chars[p] {
+                    out.push(i);
+                    p += 1;
+                }
+            }
+        }
+        Some(m)
     }
 
     fn score<S: Sym>(&self, t: &[S], n: Needle, start: usize, end: usize) -> i32 {
@@ -334,7 +354,7 @@ impl Scoring {
         Some(Match { start, end, score: self.score(t, n, start, end) })
     }
 
-    fn fuzzy_v2<S: Sym>(&self, forward: bool, t: &[S], n: Needle, trace: bool, sc: &mut Scratch) -> Option<Match> {
+    fn fuzzy_v2<S: Sym>(&self, forward: bool, t: &[S], n: Needle, trace: bool, sc: &mut Scratch, mut places: Option<&mut Vec<usize>>) -> Option<Match> {
         let m = n.chars.len();
         if m == 0 {
             return Some(Match { start: 0, end: 0, score: 0 });
@@ -467,6 +487,9 @@ impl Scoring {
                 let s2 = if j > first[i] { h[base + j0 - 1] } else { 0 };
                 let row = i;
                 if s > s1 && (s > s2 || (s == s2 && prefer_match)) {
+                    if let Some(out) = places.as_deref_mut() {
+                        out.push(min + j);
+                    }
                     if i == 0 {
                         break;
                     }

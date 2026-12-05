@@ -1,0 +1,213 @@
+//! The candidates of the interface: read on a thread of their own and handed over in chunks of whole lines. They come
+//! from standard input; when that is a terminal, from `$FZF_DEFAULT_COMMAND`, else from the files below the directory.
+
+use std::fs::File;
+use std::io::{self, ErrorKind, IsTerminal, Read};
+use std::os::fd::{AsFd, AsRawFd};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
+
+use crate::scan::find2;
+use crate::term::{self, Waker};
+
+const CHUNK: usize = 256 * 1024;
+/// Lines of a slow producer are not held back longer than this.
+const PATIENCE: Duration = Duration::from_millis(20);
+
+/// Some lines of the input, in the order they came.
+pub struct Chunk {
+    data: Vec<u8>,
+    lines: Vec<(u32, u32)>,
+    /// The number of the first line; `--header-lines` are not counted.
+    pub first: usize,
+}
+
+impl Chunk {
+    pub fn len(&self) -> usize {
+        self.lines.len()
+    }
+
+    pub fn line(&self, i: usize) -> &[u8] {
+        let (start, end) = self.lines[i];
+        &self.data[start as usize..end as usize]
+    }
+}
+
+#[cfg(test)]
+pub fn chunk(text: &[u8], first: usize) -> Chunk {
+    let mut start = 0;
+    let lines = text
+        .split(|&b| b == b'\n')
+        .map(|l| {
+            let at = (start as u32, (start + l.len()) as u32);
+            start += l.len() + 1;
+            at
+        })
+        .collect();
+    Chunk { data: text.to_vec(), lines, first }
+}
+
+pub enum Feed {
+    /// One of the `--header-lines`.
+    Header(Vec<u8>),
+    Chunk(Arc<Chunk>),
+    /// All has been read, or why it could not be.
+    Done(Option<String>),
+}
+
+struct Cutter {
+    separator: u8,
+    headers: usize,
+    count: usize,
+    to: Sender<Feed>,
+    waker: Waker,
+}
+
+impl Cutter {
+    /// Hands out `data`, which ends after a separator or at the end of the input. False when nobody listens any more.
+    fn hand_out(&mut self, data: Vec<u8>) -> bool {
+        let mut lines = Vec::new();
+        let mut start = 0;
+        while start < data.len() {
+            let end = find2(&data[start..], self.separator, self.separator).map_or(data.len(), |i| start + i);
+            if self.headers > 0 {
+                self.headers -= 1;
+                if self.to.send(Feed::Header(data[start..end].to_vec())).is_err() {
+                    return false;
+                }
+            } else {
+                lines.push((start as u32, end as u32));
+            }
+            start = end + 1;
+        }
+        if !lines.is_empty() {
+            let first = self.count;
+            self.count += lines.len();
+            if self.to.send(Feed::Chunk(Arc::new(Chunk { data, lines, first }))).is_err() {
+                return false;
+            }
+        }
+        self.waker.wake();
+        true
+    }
+
+    fn pump(&mut self, mut input: File) -> io::Result<()> {
+        let mut buf = Vec::new();
+        let mut since = Instant::now();
+        // how much of buf is known to hold no separator
+        let mut searched = 0;
+        loop {
+            let old = buf.len();
+            buf.resize(old + CHUNK, 0);
+            let got = loop {
+                match input.read(&mut buf[old..]) {
+                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                    other => break other,
+                }
+            };
+            buf.truncate(old + *got.as_ref().unwrap_or(&0));
+            if got? == 0 {
+                if !buf.is_empty() {
+                    self.hand_out(buf);
+                }
+                return Ok(());
+            }
+            if u32::try_from(buf.len()).is_err() {
+                return Err(io::Error::other("a line is longer than 4 GiB"));
+            }
+            if old == 0 {
+                since = Instant::now();
+            }
+            // gather while more is on its way, so that a producer of single lines does not make a chunk of each
+            if buf.len() < CHUNK && since.elapsed() < PATIENCE && term::readable(input.as_raw_fd(), 1) {
+                continue;
+            }
+            if let Some(at) = buf[searched..].iter().rposition(|&b| b == self.separator) {
+                let rest = buf.split_off(searched + at + 1);
+                if !self.hand_out(std::mem::replace(&mut buf, rest)) {
+                    return Ok(());
+                }
+                since = Instant::now();
+            }
+            // what is left holds no separator
+            searched = buf.len();
+        }
+    }
+}
+
+/// The files below the current directory, as fzf lists them when nothing is piped in.
+fn walk(cutter: &mut Cutter) {
+    let mut out = Vec::new();
+    let mut pending = vec![std::path::PathBuf::new()];
+    let mut since = Instant::now();
+    // directories reached through links, so that a loop of links ends
+    let mut seen = std::collections::HashSet::new();
+    while let Some(dir) = pending.pop() {
+        let here = if dir.as_os_str().is_empty() { std::path::Path::new(".") } else { &dir };
+        let Ok(entries) = std::fs::read_dir(here) else { continue };
+        let mut below = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let path = dir.join(&name);
+            let Ok(mut kind) = entry.file_type() else { continue };
+            let linked = kind.is_symlink();
+            if linked {
+                match std::fs::metadata(&path) {
+                    Ok(m) => kind = m.file_type(),
+                    Err(_) => continue,
+                }
+            }
+            if kind.is_dir() {
+                let skip = name == ".git" || name == "node_modules";
+                if !skip && (!linked || std::fs::canonicalize(&path).is_ok_and(|p| seen.insert(p))) {
+                    below.push(path);
+                }
+            } else {
+                out.extend_from_slice(path.as_os_str().as_encoded_bytes());
+                out.push(cutter.separator);
+            }
+        }
+        below.sort_unstable_by(|a, b| b.cmp(a));
+        pending.append(&mut below);
+        if out.len() >= CHUNK || (!out.is_empty() && since.elapsed() >= PATIENCE) {
+            if !cutter.hand_out(std::mem::take(&mut out)) {
+                return;
+            }
+            since = Instant::now();
+        }
+    }
+    if !out.is_empty() {
+        cutter.hand_out(out);
+    }
+}
+
+fn read(cutter: &mut Cutter) -> io::Result<()> {
+    let stdin = io::stdin();
+    if !stdin.is_terminal() {
+        let input = File::from(stdin.as_fd().try_clone_to_owned()?);
+        return cutter.pump(input);
+    }
+    let command = std::env::var_os("FZF_DEFAULT_COMMAND").filter(|c| !c.is_empty());
+    let Some(command) = command else {
+        walk(cutter);
+        return Ok(());
+    };
+    let shell = std::env::var_os("SHELL").filter(|s| !s.is_empty()).unwrap_or_else(|| "sh".into());
+    let mut child = Command::new(shell).arg("-c").arg(command).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let output = child.stdout.take().ok_or_else(|| io::Error::other("the command has no output"))?;
+    let result = cutter.pump(File::from(std::os::fd::OwnedFd::from(output)));
+    let _ = child.wait();
+    result
+}
+
+/// Starts the reading thread. It is left behind when the process ends, wherever it is.
+pub fn start(separator: u8, header_lines: usize, to: Sender<Feed>, waker: Waker) {
+    std::thread::spawn(move || {
+        let mut cutter = Cutter { separator, headers: header_lines, count: 0, to, waker };
+        let error = read(&mut cutter).err().map(|e| format!("cannot read the input: {e}"));
+        let _ = cutter.to.send(Feed::Done(error));
+        cutter.waker.wake();
+    });
+}

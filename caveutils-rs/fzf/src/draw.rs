@@ -1,0 +1,516 @@
+//! The picture of the interface, from the state of `ui`. Ported from `fzf/draw.c`, without frames and previews.
+
+use crate::ansi::{self, Span};
+use crate::opts::{Info, Layout};
+use crate::pattern::{Pattern, Work};
+use crate::screen::Screen;
+use crate::theme::{BOLD, Slot, Style, Theme};
+use crate::ui::Ui;
+use crate::width::{text_width, width};
+
+/// Where the list was drawn last.
+#[derive(Default, Clone, Copy)]
+pub struct ListArea {
+    y: usize,
+    pub rows: usize,
+    bottom_up: bool,
+}
+
+impl ListArea {
+    /// The place in the results that is shown at a row.
+    pub fn place(&self, row: usize, top: usize) -> Option<usize> {
+        let n = row.checked_sub(self.y).filter(|&n| n < self.rows)?;
+        Some(top + if self.bottom_up { self.rows - 1 - n } else { n })
+    }
+
+    fn row(&self, n: usize) -> usize {
+        if self.bottom_up { self.y + self.rows - 1 - n } else { self.y + n }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Part {
+    Footer,
+    FooterRule,
+    List,
+    HeaderLines,
+    Header,
+    Info,
+    Input,
+}
+
+fn lines_of(text: &Option<Vec<u8>>) -> Vec<&[u8]> {
+    match text {
+        Some(t) => t.strip_suffix(b"\n").unwrap_or(t).split(|&b| b == b'\n').collect(),
+        None => Vec::new(),
+    }
+}
+
+/// The rows each part wants; the list gets what is left.
+fn wanted(ui: &Ui, part: Part) -> usize {
+    let o = &ui.opts;
+    match part {
+        Part::Footer => lines_of(&o.footer).len(),
+        Part::FooterRule => usize::from(o.footer.is_some() && o.footer_rule),
+        Part::List => 0,
+        Part::HeaderLines => o.header_lines,
+        Part::Header => lines_of(&o.header).len(),
+        Part::Info => usize::from(!o.no_input && o.info != Info::Inline),
+        Part::Input => usize::from(!o.no_input),
+    }
+}
+
+/// The parts from the top of the screen down.
+fn order(ui: &Ui) -> Vec<Part> {
+    use Part::*;
+    let first = ui.opts.header_first;
+    let mut parts = match ui.opts.layout {
+        Layout::Default => vec![Footer, FooterRule, List, HeaderLines, Header, Info, Input],
+        Layout::Reverse => vec![Input, Info, Header, HeaderLines, List, FooterRule, Footer],
+        Layout::ReverseList => vec![Footer, FooterRule, HeaderLines, List, Header, Info, Input],
+    };
+    if first {
+        parts.retain(|p| !matches!(p, Header));
+        if ui.opts.layout == Layout::Reverse {
+            parts.insert(0, Header);
+        } else {
+            parts.push(Header);
+        }
+    }
+    parts
+}
+
+/// The rows `--height` takes on a terminal of so many rows.
+pub fn height(ui: &Ui, terminal: usize) -> usize {
+    let Some(h) = ui.opts.height else { return terminal };
+    let others: usize = order(ui).into_iter().map(|p| wanted(ui, p)).sum();
+    let share = |v: usize| if h.percent { terminal * v / 100 } else { v };
+    let mut rows = if h.short_of { terminal.saturating_sub(share(h.value)) } else { share(h.value) };
+    if h.percent {
+        let (least, of_list) = ui.opts.min_height;
+        rows = rows.max(if of_list { least + others } else { least });
+    }
+    if h.fit {
+        rows = rows.min(others + ui.total);
+    }
+    rows.max(3).min(terminal)
+}
+
+#[derive(Clone, Copy)]
+struct Glyph {
+    ch: char,
+    columns: usize,
+    style: Style,
+}
+
+/// Turns a text into styled characters: colours from escape codes, matched characters, tabs. Returns the columns of all
+/// and the column at which the character `mark` starts.
+#[allow(clippy::too_many_arguments)]
+fn glyphs(text: &[u8], spans: &[Span], matched: &[usize], base: Style, hl: Style, tabstop: usize, mark: usize, out: &mut Vec<Glyph>) -> (usize, usize) {
+    out.clear();
+    let (mut at, mut index, mut columns, mut marked, mut span, mut next) = (0, 0, 0, None, 0, 0);
+    let mut one = |c: char, bytes: usize| {
+        let mut style = base;
+        while spans.get(span).is_some_and(|s| s.end <= at) {
+            span += 1;
+        }
+        if let Some(s) = spans.get(span).filter(|s| s.start <= at) {
+            style = style.under(s.style);
+        }
+        if matched.get(next) == Some(&index) {
+            style = style.under(hl);
+            next += 1;
+        }
+        if index == mark {
+            marked = Some(columns);
+        }
+        if c == '\t' {
+            let n = tabstop - columns % tabstop;
+            out.extend(std::iter::repeat_n(Glyph { ch: ' ', columns: 1, style }, n));
+            columns += n;
+        } else if !c.is_control() {
+            let w = width(c);
+            out.push(Glyph { ch: c, columns: w, style });
+            columns += w;
+        }
+        at += bytes;
+        index += 1;
+    };
+    for chunk in text.utf8_chunks() {
+        chunk.valid().chars().for_each(|c| one(c, c.len_utf8()));
+        chunk.invalid().iter().for_each(|_| one(char::REPLACEMENT_CHARACTER, 1));
+    }
+    (columns, marked.unwrap_or(columns))
+}
+
+struct Cut<'a> {
+    ellipsis: &'a str,
+    /// Scroll so that this column can be seen.
+    want: usize,
+    keep_right: bool,
+    margin: usize,
+    style: Style,
+}
+
+/// Draws a line into `room` columns, cut at either end with an ellipsis when it does not fit.
+fn line(screen: &mut Screen, x: usize, y: usize, room: usize, glyphs: &[Glyph], total: usize, cut: &Cut) {
+    let end = x + room;
+    let (mut from, mut to) = (0, glyphs.len());
+    let (mut left, mut right) = (false, false);
+    if total > room {
+        let mark = text_width(cut.ellipsis).min(room);
+        let offset = if cut.want + mark > room {
+            (cut.want + cut.margin).saturating_sub(room).min(total - room)
+        } else if cut.keep_right {
+            total - room
+        } else {
+            0
+        };
+        let mut skipped = 0;
+        while from < glyphs.len() && skipped < offset {
+            skipped += glyphs[from].columns;
+            from += 1;
+        }
+        left = from > 0;
+        if left {
+            // the ellipsis takes the place of what it covers
+            let mut covered = 0;
+            while from < glyphs.len() && covered < mark {
+                covered += glyphs[from].columns;
+                from += 1;
+            }
+        }
+        let mut space = room - if left { mark } else { 0 };
+        let rest: usize = glyphs[from..].iter().map(|g| g.columns).sum();
+        right = rest > space;
+        if right {
+            space = space.saturating_sub(mark);
+        }
+        let mut used = 0;
+        to = from;
+        while to < glyphs.len() && used + glyphs[to].columns <= space {
+            used += glyphs[to].columns;
+            to += 1;
+        }
+    }
+    let mut cx = x;
+    if left {
+        cx += screen.text(cx, y, cut.ellipsis, cut.style, end - cx);
+    }
+    for g in &glyphs[from..to] {
+        cx += screen.put(cx, y, g.ch, g.style, end);
+    }
+    if right {
+        screen.text(cx, y, cut.ellipsis, cut.style, end.saturating_sub(cx));
+    }
+}
+
+/// The strings and widths that stay the same for a whole picture.
+struct Look<'t> {
+    theme: &'t Theme,
+    plain: Style,
+    pointer: String,
+    marker: String,
+    gutter: String,
+    ellipsis: String,
+    indent: usize,
+    pointer_width: usize,
+}
+
+impl Look<'_> {
+    /// The style of a part: its own colours on the ground of the list.
+    fn of(&self, slot: Slot) -> Style {
+        let s = self.theme[slot];
+        Style::new(s.fg, if s.bg >= 0 { s.bg } else { self.plain.bg }, s.attr)
+    }
+
+    fn rule(&self, ui_separator: Option<&str>, unicode: bool) -> String {
+        ui_separator.map_or_else(|| if unicode { "─".into() } else { "-".into() }, str::to_string)
+    }
+}
+
+/// Repeats `pattern` over the columns `from..to`.
+fn repeat(screen: &mut Screen, from: usize, to: usize, y: usize, pattern: &str, style: Style) {
+    let mut x = from;
+    while x < to && text_width(pattern) > 0 {
+        x += screen.text(x, y, pattern, style, to - x).max(1);
+    }
+}
+
+pub fn draw(ui: &mut Ui) -> Option<(usize, usize)> {
+    let opts = ui.opts.clone();
+    let theme = ui.theme.clone();
+    let unicode = opts.unicode;
+    let pick = |given: &Option<String>, fancy: &str, ascii: &str| given.clone().unwrap_or_else(|| if unicode { fancy } else { ascii }.into());
+    let pointer = pick(&opts.pointer, "▌", ">");
+    let marker = pick(&opts.marker, "┃", ">");
+    let pointer_width = text_width(&pointer);
+    let normal = theme[Slot::Normal];
+    let look = Look {
+        theme: &theme,
+        plain: normal,
+        indent: pointer_width + text_width(&marker),
+        pointer_width,
+        gutter: pick(&opts.gutter, "▌", " "),
+        ellipsis: pick(&opts.ellipsis, "··", ".."),
+        pointer,
+        marker,
+    };
+
+    let (w, h) = (ui.screen.width, ui.screen.height);
+    for y in 0..h {
+        ui.screen.fill(0, y, w, look.plain);
+    }
+
+    // share out the rows; when they are too few the headers give way first
+    let parts = order(ui);
+    let mut sizes: Vec<usize> = parts.iter().map(|&p| wanted(ui, p)).collect();
+    let mut excess = sizes.iter().sum::<usize>().saturating_sub(h);
+    for (part, size) in parts.iter().zip(&mut sizes) {
+        if matches!(part, Part::Header | Part::HeaderLines) {
+            let cut = excess.min(*size);
+            *size -= cut;
+            excess -= cut;
+        }
+    }
+    let rest = h.saturating_sub(sizes.iter().sum());
+
+    let pattern = Pattern::new(&opts, &ui.matches.query);
+    let mut cursor = None;
+    let mut y = 0;
+    for (part, size) in parts.into_iter().zip(sizes) {
+        let size = if matches!(part, Part::List) { rest } else { size };
+        let size = size.min(h - y.min(h));
+        if size == 0 {
+            if matches!(part, Part::List) {
+                ui.list = ListArea::default();
+            }
+            continue;
+        }
+        match part {
+            Part::List => list(ui, &look, &pattern, y, size),
+            Part::Input => cursor = input(ui, &look, y),
+            Part::Info => info(ui, &look, y),
+            Part::Header => {
+                for (n, text) in lines_of(&opts.header).into_iter().take(size).enumerate() {
+                    let (text, spans) = ansi::extract(text);
+                    heading(ui, &look, y + n, look.of(Slot::Header), &text, &spans);
+                }
+            }
+            Part::HeaderLines => {
+                let upwards = opts.layout == Layout::Default;
+                let mut shown = Vec::new();
+                for n in 0..size.min(ui.headers.len()) {
+                    let spans = pattern.display(&ui.headers[n], &mut shown);
+                    let row = if upwards { y + size - 1 - n } else { y + n };
+                    heading(ui, &look, row, look.of(Slot::Header), &shown, &spans);
+                }
+            }
+            Part::Footer => {
+                for (n, text) in lines_of(&opts.footer).into_iter().take(size).enumerate() {
+                    let (text, spans) = ansi::extract(text);
+                    heading(ui, &look, y + n, look.of(Slot::Footer), &text, &spans);
+                }
+            }
+            Part::FooterRule => {
+                let rule = look.rule(None, unicode);
+                repeat(&mut ui.screen, 0, w, y, &rule, look.of(Slot::Border));
+            }
+        }
+        y += size;
+    }
+    cursor
+}
+
+/// A line of a header or the footer, indented like the lines of the list.
+fn heading(ui: &mut Ui, look: &Look, y: usize, style: Style, text: &[u8], spans: &[Span]) {
+    let mut cells = Vec::new();
+    let (total, _) = glyphs(text, spans, &[], style, style, ui.opts.tabstop, usize::MAX, &mut cells);
+    let room = ui.screen.width.saturating_sub(look.indent + 1);
+    let cut = Cut { ellipsis: &look.ellipsis, want: 0, keep_right: false, margin: 0, style };
+    line(&mut ui.screen, look.indent, y, room, &cells, total, &cut);
+}
+
+/// The first line to show, so that the pointer is in view with `--scroll-off` lines beyond it. As fzf does it: first
+/// enough lines before the pointer, then enough after it, and neither where there is no room for both.
+fn scrolled(top: usize, current: usize, rows: usize, found: usize, scroll_off: usize) -> usize {
+    let least = (current + 1).saturating_sub(rows);
+    let most = found.saturating_sub(rows).min(current).max(least);
+    let mut top = top.clamp(least, most);
+    let off = scroll_off.min(rows / 2);
+    let before = |top: usize| current - top;
+    let after = |top: usize| rows.saturating_sub(current - top + 1);
+    while top > least && before(top) < off && after(top) >= off {
+        top -= 1;
+    }
+    while top < most && after(top) < off && before(top) >= off {
+        top += 1;
+    }
+    top
+}
+
+fn list(ui: &mut Ui, look: &Look, pattern: &Pattern, y: usize, rows: usize) {
+    let opts = ui.opts.clone();
+    ui.list = ListArea { y, rows, bottom_up: opts.layout == Layout::Default };
+    let found = ui.matches.found;
+    ui.top = scrolled(ui.top, ui.current, rows, found, opts.scroll_off);
+
+    let width = ui.screen.width;
+    // the last column is left for the scrollbar
+    let room = width.saturating_sub(look.indent + 1);
+    let theme = look.theme;
+    let (mut work, mut shown, mut matched, mut cells) = (Work::default(), Vec::new(), Vec::new(), Vec::new());
+    for n in 0..rows.min(found - ui.top) {
+        let row = ui.list.row(n);
+        let place = ui.top + n;
+        let Some((id, text)) = ui.matches.get(place) else { break };
+        let spans = pattern.display(text, &mut shown);
+        let current = place == ui.current;
+        let selected = ui.selected.contains_key(&id);
+
+        let (base, hl) = if current {
+            let c = theme[Slot::Current];
+            let base = look.plain.under(c);
+            (base, theme[Slot::CurrentMatch])
+        } else {
+            let base = if selected { look.plain.under(theme[Slot::Selected]) } else { look.plain };
+            (base, theme[Slot::Match])
+        };
+        let ground = if current { base.bg } else { look.plain.bg };
+        let sign = |slot: Slot| {
+            let s = theme[slot];
+            Style::new(if s.fg >= 0 { s.fg } else { look.plain.fg }, ground, s.attr)
+        };
+        if current {
+            ui.screen.text(0, row, &look.pointer, sign(Slot::Pointer), width);
+        } else if !opts.unicode && opts.gutter.is_none() && theme[Slot::Gutter].fg >= 0 {
+            // without the half block the gutter is a blank on a ground of its colour
+            let ground = Style::new(look.plain.fg, theme[Slot::Gutter].fg, 0);
+            ui.screen.fill(0, row, look.pointer_width, ground);
+        } else {
+            ui.screen.text(0, row, &look.gutter, look.of(Slot::Gutter), look.pointer_width);
+        }
+        let marker_width = look.indent - look.pointer_width;
+        if selected {
+            ui.screen.text(look.pointer_width, row, &look.marker, sign(Slot::Marker), marker_width);
+        } else if current {
+            ui.screen.fill(look.pointer_width, row, marker_width, look.plain.on(ground));
+        }
+        if current && opts.highlight_line {
+            ui.screen.fill(look.indent, row, room, base);
+        }
+
+        let last = pattern.positions(&shown, &mut work, &mut matched);
+        let mark = if matched.is_empty() { usize::MAX } else { last };
+        let (total, end) = glyphs(&shown, &spans, &matched, base, hl, opts.tabstop, mark, &mut cells);
+        let want = if opts.hscroll && !matched.is_empty() { end + 1 } else { 0 };
+        let cut = Cut { ellipsis: &look.ellipsis, want, keep_right: opts.keep_right, margin: opts.hscroll_off, style: base };
+        line(&mut ui.screen, look.indent, row, room, &cells, total, &cut);
+    }
+
+    let bar = opts.scrollbar.clone().unwrap_or_else(|| if opts.unicode { "│".into() } else { "|".into() });
+    if found > rows && !bar.is_empty() {
+        let thumb = (rows * rows / found).max(1);
+        let at = (rows - thumb) * ui.top / (found - rows);
+        for n in at..at + thumb {
+            ui.screen.text(width - 1, ui.list.row(n), &bar, look.of(Slot::Scrollbar), 1);
+        }
+    }
+}
+
+/// `found/total`, and with `--multi` how many are chosen.
+fn counts(ui: &Ui) -> String {
+    let found = ui.matches.found;
+    let mut text = format!("{found}/{}", ui.total.max(found));
+    match ui.opts.multi {
+        0 => {}
+        usize::MAX => text += &format!(" ({})", ui.selected.len()),
+        most => text += &format!(" ({}/{most})", ui.selected.len()),
+    }
+    text
+}
+
+fn spinner(ui: &Ui) -> &'static str {
+    const DOTS: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    const BARS: [&str; 4] = ["|", "/", "-", "\\"];
+    let tick = (ui.started.elapsed().as_millis() / 100) as usize;
+    if ui.opts.unicode { DOTS[tick % DOTS.len()] } else { BARS[tick % BARS.len()] }
+}
+
+/// The line of its own that the counts, or only the separator, are on.
+fn info(ui: &mut Ui, look: &Look, y: usize) {
+    let w = ui.screen.width;
+    let rule = look.rule(ui.opts.separator.as_deref(), ui.opts.unicode);
+    let separator = look.of(Slot::Separator);
+    let style = look.of(Slot::Info);
+    let text = counts(ui);
+    match ui.opts.info {
+        Info::Hidden | Info::InlineRight => repeat(&mut ui.screen, 0, w.saturating_sub(1), y, &rule, separator),
+        Info::Right => {
+            let start = w.saturating_sub(text.len() + 2);
+            repeat(&mut ui.screen, 0, start, y, &rule, separator);
+            ui.screen.text(start + 1, y, &text, style, w);
+        }
+        Info::Default | Info::Inline => {
+            if ui.reading {
+                let s = spinner(ui);
+                ui.screen.text(0, y, s, look.of(Slot::Spinner), w);
+            }
+            let used = ui.screen.text(2, y, &text, style, w.saturating_sub(2));
+            repeat(&mut ui.screen, 2 + used + 1, w.saturating_sub(1), y, &rule, separator);
+        }
+    }
+}
+
+/// The prompt and the query; returns where the cursor goes.
+fn input(ui: &mut Ui, look: &Look, y: usize) -> Option<(usize, usize)> {
+    let opts = ui.opts.clone();
+    let w = ui.screen.width;
+    let prompt = look.of(Slot::Prompt);
+    let blank = Style { attr: prompt.attr & !BOLD, ..prompt };
+    let mut x = 0;
+    for c in opts.prompt.chars().filter(|c| !c.is_control()) {
+        x += ui.screen.put(x, y, c, if c == ' ' { blank } else { prompt }, w);
+    }
+    let start = x;
+    let style = look.of(Slot::Query);
+    let room = w.saturating_sub(start + 1);
+    // a long query stays where it is while the cursor is on the screen with at least half of what could be before it
+    let mut before: usize = ui.query[..ui.cursor].iter().map(|&c| width(c)).sum();
+    let mut least = 0;
+    while before > room && least < ui.cursor {
+        before -= width(ui.query[least]);
+        least += 1;
+    }
+    ui.query_off = ui.query_off.clamp(least, least + (ui.cursor - least) / 2);
+    let (mut cursor, mut end) = (start, start);
+    for (i, &c) in ui.query.iter().enumerate().skip(ui.query_off) {
+        if end + width(c) > start + room {
+            break;
+        }
+        end += ui.screen.put(end, y, c, style, w);
+        if i + 1 == ui.cursor {
+            cursor = end;
+        }
+    }
+    if ui.query.is_empty() && !opts.ghost.is_empty() {
+        ui.screen.text(start, y, &opts.ghost, look.of(Slot::Ghost), room);
+    }
+    if matches!(opts.info, Info::Inline | Info::InlineRight) {
+        let text = counts(ui);
+        let inline = opts.info == Info::Inline;
+        let lead = opts.info_prefix.clone().unwrap_or_else(|| if inline { " < ".into() } else { String::new() });
+        let mut ix = if inline { end + 1 } else { w.saturating_sub(text.len() + text_width(&lead) + 1) };
+        ix = ix.max(start + 1);
+        let sign = if ui.reading { look.of(Slot::Spinner) } else { prompt };
+        for c in lead.chars() {
+            ix += ui.screen.put(ix, y, c, if c == ' ' { blank } else { sign }, w);
+        }
+        ix += ui.screen.text(ix, y, &text, look.of(Slot::Info), w.saturating_sub(ix + 1));
+        if inline {
+            let rule = look.rule(opts.separator.as_deref(), opts.unicode);
+            repeat(&mut ui.screen, ix + 1, w.saturating_sub(1), y, &rule, look.of(Slot::Separator));
+        }
+    }
+    Some((cursor, y))
+}

@@ -7,7 +7,7 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::sync::{Mutex, mpsc};
 
 use crate::ansi;
-use crate::opts::Opts;
+use crate::opts::{Opts, Part};
 use crate::pattern::{Pattern, Work};
 use crate::scan::find2;
 
@@ -23,9 +23,11 @@ struct Hit {
 pub struct Block {
     data: Vec<u8>,
     hits: Vec<Hit>,
+    /// The number of its first line; counted only when `--accept-nth` prints numbers.
+    first: usize,
 }
 
-fn rank_block(opts: &Opts, pattern: &Pattern, data: Vec<u8>, work: &mut Work) -> Block {
+fn rank_block(opts: &Opts, pattern: &Pattern, first: usize, data: Vec<u8>, work: &mut Work) -> Block {
     let separator = if opts.read0 { 0 } else { b'\n' };
     let mut hits = Vec::new();
     let mut start = 0;
@@ -43,7 +45,7 @@ fn rank_block(opts: &Opts, pattern: &Pattern, data: Vec<u8>, work: &mut Work) ->
         // stable: lines of equal rank stay in the order they came (or its reverse with --tac)
         hits.sort_by_key(|h| h.key);
     }
-    Block { data, hits }
+    Block { data, hits, first }
 }
 
 /// Cuts the input into blocks that end after a separator and hands them out. A block is longer than `BLOCK` only when a
@@ -86,10 +88,21 @@ fn read_blocks(mut input: impl Read, separator: u8, eager: bool, mut send: impl 
     }
 }
 
+/// Takes the first `count` lines off a block; returns how many are still to be taken from the next ones.
+fn drop_lines(block: &mut Vec<u8>, separator: u8, mut count: usize) -> usize {
+    let mut at = 0;
+    while count > 0 && at < block.len() {
+        at = find2(&block[at..], separator, separator).map_or(block.len(), |i| at + i + 1);
+        count -= 1;
+    }
+    block.drain(..at);
+    count
+}
+
 /// Reads on this thread and ranks on all processors; `done` gets every block with its number, in no particular order.
 fn rank_all(opts: &Opts, pattern: &Pattern, input: impl Read, eager: bool, done: impl Fn(usize, Block) + Sync) -> io::Result<()> {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let (tx, rx) = mpsc::sync_channel::<(usize, Vec<u8>)>(threads * 2);
+    let (tx, rx) = mpsc::sync_channel::<(usize, usize, Vec<u8>)>(threads * 2);
     let rx = Mutex::new(rx);
     std::thread::scope(|s| {
         for _ in 0..threads {
@@ -98,14 +111,27 @@ fn rank_all(opts: &Opts, pattern: &Pattern, input: impl Read, eager: bool, done:
                 loop {
                     // the lock is held only while waiting for the next block
                     let next = rx.lock().expect("a search thread failed").recv();
-                    let Ok((n, data)) = next else { return };
-                    done(n, rank_block(opts, pattern, data, &mut work));
+                    let Ok((n, first, data)) = next else { return };
+                    done(n, rank_block(opts, pattern, first, data, &mut work));
                 }
             });
         }
-        let mut n = 0;
-        let read = read_blocks(input, if opts.read0 { 0 } else { b'\n' }, eager, |block| {
-            tx.send((n, block)).expect("every search thread has gone");
+        let separator = if opts.read0 { 0 } else { b'\n' };
+        let numbered = opts.accept_nth.iter().any(|p| matches!(p, Part::Index));
+        // `{n}` counts the header lines too
+        let (mut n, mut lines, mut headers) = (0, opts.header_lines, opts.header_lines);
+        let read = read_blocks(input, separator, eager, |mut block| {
+            if headers > 0 {
+                headers = drop_lines(&mut block, separator, headers);
+                if block.is_empty() {
+                    return;
+                }
+            }
+            let before = lines;
+            if numbered {
+                lines += block.split(|&b| b == separator).count() - usize::from(block.last() == Some(&separator));
+            }
+            tx.send((n, before, block)).expect("every search thread has gone");
             n += 1;
         });
         drop(tx);
@@ -173,9 +199,14 @@ pub fn count(blocks: &[Block]) -> usize {
 pub fn print(opts: &Opts, pattern: &Pattern, blocks: &[Block], out: &mut impl Write) -> io::Result<()> {
     let end = if opts.print0 { 0 } else { b'\n' };
     let mut buf = Vec::with_capacity(BLOCK + 4096);
+    let numbered = opts.accept_nth.iter().any(|p| matches!(p, Part::Index));
     let mut emit = |block: &Block, hit: &Hit, out: &mut dyn Write| -> io::Result<()> {
         let line = &block.data[hit.start as usize..(hit.start + hit.len) as usize];
-        if opts.ansi && line.contains(&0x1b) {
+        if !opts.accept_nth.is_empty() {
+            let separator = if opts.read0 { 0 } else { b'\n' };
+            let index = if numbered { block.first + block.data[..hit.start as usize].iter().filter(|&&b| b == separator).count() } else { 0 };
+            pattern.accepted(line, index, &mut buf);
+        } else if opts.ansi && line.contains(&0x1b) {
             buf.extend_from_slice(&ansi::strip(line));
         } else {
             buf.extend_from_slice(line);
