@@ -368,27 +368,29 @@ impl Scoring {
         let (min, max) = window(t, n)?;
         let len = max - min;
         let Scratch { h0, c0, bonus, first, text, h, c } = sc;
-        h0.clear();
-        h0.resize(len, 0);
-        c0.clear();
-        c0.resize(len, 0);
-        bonus.clear();
-        bonus.resize(len, 0);
+        // the loop below writes every place of these four, so what an earlier line left in them does not matter
+        if h0.len() < len {
+            h0.resize(len, 0);
+            c0.resize(len, 0);
+            bonus.resize(len, 0);
+            text.resize(len, '\0');
+        }
+        let (h0, c0, bonus, text) = (&mut h0[..len], &mut c0[..len], &mut bonus[..len], &mut text[..len]);
         first.clear();
         first.resize(m, 0);
-        text.clear();
-        text.extend(t[min..max].iter().map(|c| c.ch()));
 
         let better = |score: i32, max: i32| if forward { score > max } else { score >= max };
         let (mut best, mut best_at, mut p, mut last) = (0, 0, 0, 0);
         let (first_char, mut next_char) = (n.chars[0], n.chars[0]);
         let (mut prev_h, mut prev_class, mut in_gap) = (0, self.initial_class, false);
-        for off in 0..len {
-            let cls = self.class(text[off]);
-            let ch = fold(text[off], n);
-            text[off] = ch;
-            let b = self.matrix[prev_class][cls] as i32;
-            bonus[off] = b as i16;
+        // zipped, so that no place is checked against the length one by one
+        let places_of_line = text.iter_mut().zip(bonus.iter_mut()).zip(h0.iter_mut().zip(c0.iter_mut()));
+        for (off, (&sym, ((text, bonus), (h0, c0)))) in t[min..max].iter().zip(places_of_line).enumerate() {
+            let cls = self.class(sym.ch());
+            let ch = fold(sym.ch(), n);
+            *text = ch;
+            let b = self.matrix[prev_class & 7][cls & 7] as i32;
+            *bonus = b as i16;
             prev_class = cls;
             if ch == next_char {
                 if p < m {
@@ -400,8 +402,8 @@ impl Scoring {
             }
             if ch == first_char {
                 let score = SCORE_MATCH + b * BONUS_FIRST_MULT;
-                h0[off] = score as i16;
-                c0[off] = 1;
+                *h0 = score as i16;
+                *c0 = 1;
                 if m == 1 && better(score, best) {
                     best = score;
                     best_at = off;
@@ -411,11 +413,11 @@ impl Scoring {
                 }
                 in_gap = false;
             } else {
-                h0[off] = (prev_h + if in_gap { GAP_EXT } else { GAP_START }).max(0) as i16;
-                c0[off] = 0;
+                *h0 = (prev_h + if in_gap { GAP_EXT } else { GAP_START }).max(0) as i16;
+                *c0 = 0;
                 in_gap = true;
             }
-            prev_h = h0[off] as i32;
+            prev_h = *h0 as i32;
         }
         if p != m {
             return None;
@@ -435,19 +437,26 @@ impl Scoring {
 
         for pi in 1..m {
             let f = first[pi];
-            let row = pi * width;
-            let mut gap = false;
-            h[row + f - f0 - 1] = 0;
-            for col in f..=last {
-                let left = h[row + col - f0 - 1] as i32;
-                let diag = h[row - width + col - f0 - 1] as i32;
+            let pc = n.chars[pi];
+            let at = f - f0;
+            // this row and the one above it; the one above is read from one column to the left (the diagonal)
+            let (done, h_row) = h.split_at_mut(pi * width);
+            let h_above = &done[(pi - 1) * width + at - 1..];
+            let (done, c_row) = c.split_at_mut(pi * width);
+            let c_above = &done[(pi - 1) * width + at - 1..];
+            h_row[at - 1] = 0;
+            let (mut left, mut gap) = (0, false);
+            let cells = h_row[at..width].iter_mut().zip(&mut c_row[at..width]).zip(h_above.iter().zip(c_above));
+            let line = text[f..=last].iter().zip(&bonus[f..=last]);
+            for (k, ((&ch, &here), ((h_out, c_out), (&diag, &run)))) in line.zip(cells).enumerate() {
+                let col = f + k;
                 let mut s1 = 0;
                 let s2 = left + if gap { GAP_EXT } else { GAP_START };
                 let mut consecutive = 0usize;
-                if n.chars[pi] == text[col] {
-                    s1 = diag + SCORE_MATCH;
-                    let mut b = bonus[col] as i32;
-                    consecutive = c[row - width + col - f0 - 1] as usize + 1;
+                if pc == ch {
+                    s1 = diag as i32 + SCORE_MATCH;
+                    let mut b = here as i32;
+                    consecutive = run as usize + 1;
                     if consecutive > 1 {
                         let fb = bonus[col + 1 - consecutive] as i32;
                         if b >= BONUS_BOUNDARY && b > fb {
@@ -457,20 +466,21 @@ impl Scoring {
                         }
                     }
                     if s1 + b < s2 {
-                        s1 += bonus[col] as i32;
+                        s1 += here as i32;
                         consecutive = 0;
                     } else {
                         s1 += b;
                     }
                 }
-                c[row + col - f0] = consecutive as i16;
+                *c_out = consecutive as i16;
                 gap = s1 < s2;
                 let score = s1.max(s2).max(0);
                 if pi == m - 1 && better(score, best) {
                     best = score;
                     best_at = col;
                 }
-                h[row + col - f0] = score as i16;
+                *h_out = score as i16;
+                left = score as i16 as i32;
             }
         }
 

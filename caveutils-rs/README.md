@@ -14,7 +14,8 @@ cargo build --release          # target/release/fzf
 fzf/test                       # unit tests, the suite of the C version, random comparison with the C and Go fzf,
                                # and with feet installed the screen comparison
 fzf/uitest                     # the interface and the original given the same keys: same cells, cursor and output
-fzf/bench                      # time against both
+fzf/bench                      # time against both, filter mode
+fzf/latency                    # the interface: time to the first picture and from each key to the next one
 ```
 
 It does not replace the installed `fzf` yet. The interface does what the original does in the 93 scenarios of
@@ -26,6 +27,10 @@ It does not replace the installed `fzf` yet. The interface does what the origina
 On one machine (12 threads, 1,000,000 paths of 28 MB, 2026-12-05) filter mode took 14-66 ms where the original took
 68-1690 ms, with the same output; the closest case was a two-word fuzzy query over 250,000 long log lines, 154 ms to
 418 ms. `fzf/bench` repeats it.
+
+In the interface, on the same 1,000,000 paths, the whole list stood after 35-90 ms and 56-68 MB against some 205 ms and
+223-256 MB. Keys over 250,000 long log lines are the close case: some of them the original answers sooner.
+`fzf/latency` repeats it; the machine was not idle, so single times spread widely.
 
 Also not ported: regular expression delimiters (`-d '[:/]'`) and `--with-nth` templates; both are refused with a
 message.

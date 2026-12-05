@@ -1,0 +1,107 @@
+#!/usr/bin/env -S python3 -I
+"""latency - how long the interface takes: from starting it until the picture of the whole list stands, and from a
+key until the picture it leads to stands. Each program runs on a pseudo-terminal of its own, with the input from a
+file; "stands" is the last byte written before a silence. Medians of RUNS runs, in milliseconds. On a busy machine
+they spread widely: look at the load before believing a difference.
+
+    fzf/latency [BINARY...]      default: this Rust build, ~/.local/bin/fzf (C), /usr/bin/fzf (Go)
+
+Env: RUNS (default 5), LINES_N and BENCH_DIR as in fzf/bench, whose input files are used (run it once first).
+Fails when Enter at the end does not give the same line from all of them.
+"""
+import fcntl, os, select, signal, statistics, struct, subprocess, sys, tempfile, termios, time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RUNS = int(os.environ.get("RUNS", "5"))
+LINES_N = int(os.environ.get("LINES_N", "1000000"))
+DIR = os.environ.get("BENCH_DIR") or os.path.join(os.environ.get("TMPDIR") or "/tmp", "fzf-bench")
+SILENCE = 0.5
+# input file, options, the keys typed one at a time (\x7f is backspace)
+CASES = [("paths", [], "srcmain\x7f\x7f"), ("paths", ["--scheme=path"], "cfg 99"), ("long", [], "retry 'id=77")]
+
+def tty_of(slave):
+    os.setsid()
+    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
+def picture(master, since):
+    """Reads until nothing has come for SILENCE; returns the seconds from `since` to the last byte, or None."""
+    last = None
+    while True:
+        ready = select.select([master], [], [], SILENCE if last else 20)[0]
+        if not ready:
+            return last - since if last else None
+        try:
+            data = os.read(master, 65536)
+            if not data:
+                raise OSError
+        except OSError:
+            sys.exit("the program ended early")
+        last = time.monotonic()
+        # a program that asks where the cursor is gets an answer, as from a terminal, or it waits for one
+        for _ in range(data.count(b"\x1b[6n")):
+            os.write(master, b"\x1b[1;1R")
+
+def session(binary, path, options, keys, home):
+    master, slave = os.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
+    env = {"HOME": home, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color", "LANG": "C.UTF-8", "SHELL": "/bin/sh"}
+    with open(path, "rb") as data, tempfile.TemporaryFile() as out:
+        start = time.monotonic()
+        child = subprocess.Popen([binary, *options], stdin=data, stdout=out, stderr=subprocess.DEVNULL, env=env,
+                                 pass_fds=[slave], preexec_fn=lambda: tty_of(slave))
+        os.close(slave)
+        try:
+            times = [picture(master, start)]
+            for key in keys:
+                sent = time.monotonic()
+                os.write(master, key.encode())
+                times.append(picture(master, sent))
+            os.write(master, b"\r")
+            while select.select([master], [], [], 5)[0]:
+                try:
+                    if not os.read(master, 65536):
+                        break
+                except OSError:
+                    break
+            _, _, usage = os.wait4(child.pid, 0)
+            child.returncode = 0
+            out.seek(0)
+            return times, usage.ru_maxrss // 1024, out.read()
+        finally:
+            if child.returncode is None:
+                child.send_signal(signal.SIGKILL)
+                child.wait()
+            os.close(master)
+
+def main():
+    binaries = sys.argv[1:] or [os.path.join(ROOT, "target/release/fzf"), os.path.expanduser("~/.local/bin/fzf"), "/usr/bin/fzf"]
+    same = True
+    with tempfile.TemporaryDirectory(prefix="fzflat-") as home:
+        for name, options, keys in CASES:
+            lines = LINES_N if name == "paths" else LINES_N // 4
+            path = os.path.join(DIR, f"{name}-{LINES_N}.txt")
+            if not os.path.exists(path):
+                sys.exit(f"{path} is not there: run fzf/bench first")
+            shown = keys.replace("\x7f", "⌫")
+            print(f"\n{name} ({lines} lines) {' '.join(options)} typing {shown!r}")
+            print(f"load {os.getloadavg()[0]:.1f}")
+            print(f"{'start':>7} {'MB':>5} | " + " ".join(f"{'⌫' if k == chr(127) else k:>5}" for k in keys) + " | binary")
+            picks = []
+            # the programs take turns, so that other load on the machine falls on all of them alike
+            taken = {binary: [] for binary in binaries}
+            for _ in range(RUNS):
+                for binary in binaries:
+                    taken[binary].append(session(binary, path, options, keys, home))
+            for binary, runs in taken.items():
+                # a key that changes nothing on the screen has no time
+                columns = [[t for t in column if t is not None] for column in zip(*(r[0] for r in runs))]
+                ms = [f"{statistics.median(c) * 1000:.0f}" if c else "-" for c in columns]
+                memory = statistics.median(r[1] for r in runs)
+                print(f"{ms[0]:>7} {memory:>5.0f} | " + " ".join(f"{m:>5}" for m in ms[1:]) + f" | {binary}")
+                picks.append(runs[-1][2])
+            if len(set(picks)) != 1:
+                same = False
+                print("DIFFERENT PICKS:", picks)
+    sys.exit(0 if same else 1)
+
+main()
