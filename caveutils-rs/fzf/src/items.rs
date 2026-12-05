@@ -1,9 +1,11 @@
 //! The candidates of the interface: read on a thread of their own and handed over in chunks of whole lines. They come
 //! from standard input; when that is a terminal, from `$FZF_DEFAULT_COMMAND`, else from the files below the directory.
 
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, ErrorKind, IsTerminal, Read};
 use std::os::fd::{AsFd, AsRawFd};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
@@ -137,15 +139,22 @@ impl Cutter {
     }
 }
 
+/// Whether the directory a link points to is to be listed: not one the link is itself inside of, and each only once,
+/// so that links in a circle end.
+fn leads_on(here: &Path, link: &Path, seen: &mut HashSet<PathBuf>) -> bool {
+    let (Ok(from), Ok(to)) = (std::fs::canonicalize(here), std::fs::canonicalize(link)) else { return false };
+    !from.starts_with(&to) && seen.insert(to)
+}
+
 /// The files below the current directory, as fzf lists them when nothing is piped in.
 fn walk(cutter: &mut Cutter) {
     let mut out = Vec::new();
-    let mut pending = vec![std::path::PathBuf::new()];
+    let mut pending = vec![PathBuf::new()];
     let mut since = Instant::now();
-    // directories reached through links, so that a loop of links ends
-    let mut seen = std::collections::HashSet::new();
+    // directories reached through links
+    let mut seen = HashSet::new();
     while let Some(dir) = pending.pop() {
-        let here = if dir.as_os_str().is_empty() { std::path::Path::new(".") } else { &dir };
+        let here = if dir.as_os_str().is_empty() { Path::new(".") } else { &dir };
         let Ok(entries) = std::fs::read_dir(here) else { continue };
         let mut below = Vec::new();
         for entry in entries.flatten() {
@@ -161,7 +170,7 @@ fn walk(cutter: &mut Cutter) {
             }
             if kind.is_dir() {
                 let skip = name == ".git" || name == "node_modules";
-                if !skip && (!linked || std::fs::canonicalize(&path).is_ok_and(|p| seen.insert(p))) {
+                if !skip && (!linked || leads_on(here, &path, &mut seen)) {
                     below.push(path);
                 }
             } else {
