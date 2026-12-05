@@ -18,7 +18,7 @@ fzf/bench                      # time against both, filter mode
 fzf/latency                    # the interface: time to the first picture and from each key to the next one
 ```
 
-It does not replace the installed `fzf` yet. The interface does what the original does in the 93 scenarios of
+It does not replace the installed `fzf` yet. The interface does what the original does in the 99 scenarios of
 `fzf/uitest`: the three layouts, `--multi`, headers and footer, `--info`, colour schemes and `--color`, `--height`,
 `--expect`, `--select-1`, `--exit-0`, `--accept-nth`, line editing and the mouse. Options that need what is not ported
 (`--preview`, `--bind`, `--border` and the other frames, `--margin`, `--padding`, `--wrap`, `--track`, `--history`,

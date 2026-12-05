@@ -1,5 +1,7 @@
 //! Colours and attributes: the schemes of fzf and the `--color` option. Ported from `fzf/theme.c`.
 
+use std::process::{Command, Stdio};
+
 /// -1 the colour of the terminal, -2 not set, 0 to 255 the palette, `RGB | 0xrrggbb` a true colour.
 pub type Colour = i32;
 pub const DEFAULT: Colour = -1;
@@ -116,6 +118,17 @@ fn scheme(colours: &[(Slot, Colour, Colour, u8)]) -> Theme {
 }
 
 impl Theme {
+    /// What is used when nothing else is said: the dark scheme where the terminal has more than 16 colours, found out
+    /// as the original does, from the name in `$TERM` and else from `tput colors`.
+    pub fn of_terminal() -> Theme {
+        let named = std::env::var_os("TERM").is_some_and(|t| t.to_string_lossy().contains("256"));
+        let many = named || {
+            let asked = Command::new("tput").arg("colors").stderr(Stdio::null()).output();
+            asked.is_ok_and(|a| String::from_utf8_lossy(&a.stdout).trim().parse::<u32>().is_ok_and(|n| n > 16))
+        };
+        if many { Theme::dark() } else { Theme::sixteen() }
+    }
+
     pub fn dark() -> Theme {
         use Slot::*;
         scheme(&[

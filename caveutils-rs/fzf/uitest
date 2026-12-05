@@ -135,6 +135,13 @@ S = {
     "height-percent": (MANY, ["--height=40%"], [["Up"], ["Escape"]]),
     "height-fit": (FRUIT, ["--height=~50%", "--reverse"], [["=a"], ["Enter"]]),
     "unicode-off": (FRUIT, ["--no-unicode", "--multi"], [["Tab"]]),
+    # "$NAME=VALUE" ahead of the options goes into the environment; the type of the terminal picks the default colours
+    "term-xterm": (FRUIT, ["$TERM=xterm", "--multi"], [["Tab"], ["=a"]]),
+    "term-linux-color": (FRUIT, ["$TERM=linux", "--color=prompt:5"], [["=a"]]),
+    "term-foot": (FRUIT, ["$TERM=foot"], [["=a"]]),
+    "term-dark-forced": (FRUIT, ["$TERM=xterm", "--color=dark"], [["=a"]]),
+    "env-no-color": (FRUIT, ["$NO_COLOR=1", "--multi"], [["Tab"], ["=a"]]),
+    "env-options": (FRUIT, ["$FZF_DEFAULT_OPTS=--reverse --color=prompt:1"], [["=a"]]),
     "small": (MANY, [], [["Up"] * 6], (20, 6)),
     "resize": (MANY, [], [["Up"] * 15, ["@50x10"], ["@90x30"]]),
 }
@@ -220,10 +227,11 @@ def run(terminals, binary, name):
     os.mkdir(d)
     with open(os.path.join(d, "in"), "w") as f:
         f.write(data)
-    command = " ".join(shlex.quote(a) for a in [binary, *args])
+    exports = "".join(f"export {shlex.quote(a[1:])}\n" for a in args if a.startswith("$"))
+    command = " ".join(shlex.quote(a) for a in [binary, *(a for a in args if not a.startswith("$"))])
     with open(os.path.join(d, "sh"), "w") as f:
         # two lines above, so that --height has something to leave on the screen
-        f.write(f"cd {shlex.quote(d)}\necho before one; echo before two\n"
+        f.write(f"{exports}cd {shlex.quote(d)}\necho before one; echo before two\n"
                 f"{command} < in > out 2> err\necho $? > code.new; mv code.new code\nexec sleep 600\n")
     session = f"s{terminals.n}"
     terminals.start(session, width, height, os.path.join(d, "sh"))

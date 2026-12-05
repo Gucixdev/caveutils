@@ -63,7 +63,7 @@ enum Outcome {
 
 fn theme_of(opts: &Opts) -> Result<Theme, String> {
     let no_color = opts.no_color || std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
-    let mut theme = if no_color { Theme::plain() } else { Theme::dark() };
+    let mut theme = if no_color { Theme::plain() } else { Theme::of_terminal() };
     if !no_color {
         if let Some(spec) = theme::from_file() {
             theme.apply(&spec).map_err(|e| format!("theme file: {e}"))?;
