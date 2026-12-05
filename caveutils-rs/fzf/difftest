@@ -32,29 +32,78 @@ OPTS = [[], ["-e"], ["-i"], ["+i"], ["+x"], ["+x", "-e"], ["--tac"], ["--no-sort
         ["--tiebreak=end,index"], ["--scheme=path"], ["--scheme=history"], ["-n1"], ["-n2.."], ["-n-1"], ["-n..-2"],
         ["-d/", "-n2"], ["-d/", "-n-1"], ["-d:", "-n1,3"], ["-d/", "--with-nth=2.."], ["--with-nth=2,1"], ["--ansi"],
         ["--scheme=path", "--tac"], ["--read0", "--print0"]]
+LIMIT = 20
 def run(b, args, data):
-    p = subprocess.run([b] + args, input=data, capture_output=True, env=env, timeout=20)
+    p = subprocess.run([b] + args, input=data, capture_output=True, env=env, timeout=LIMIT)
     return (p.returncode, p.stdout)
 differ = {k: collections.Counter() for k in ORACLES}
 first = {}
+slow = collections.defaultdict(list)
+compared = collections.Counter()
+def compare(what, args, data, oracles=None):
+    mine = run(RS, args, data)
+    for k, b in ORACLES.items():
+        if oracles and k not in oracles:
+            continue
+        try:
+            theirs = run(b, args, data)
+        except subprocess.TimeoutExpired:
+            slow[k].append("%s query %r %s" % (what, args[1], " ".join(args[2:])))
+            continue
+        compared[k] += 1
+        if theirs != mine:
+            key = " ".join(args[2:])
+            differ[k][key] += 1
+            first.setdefault((k, key), "%s query %r: theirs %d %r, ours %d %r" % (what, args[1], theirs[0], theirs[1][:80], mine[0], mine[1][:80]))
+
+def build(lines, o):
+    if "--ansi" in o:
+        lines = ["\x1b[3%dm%s\x1b[0m%s" % (random.randint(1, 7), l[:3], l[3:]) if random.random() < .5 else l for l in lines]
+    sep = "\0" if "--read0" in o else "\n"
+    return (sep.join(lines) + sep).encode()
+
 for i in range(N):
     random.seed(i)
     o = random.choice(OPTS)
     lines = [line() for _ in range(random.choice([5, 30, 200, 2500 if i % 40 == 0 else 60]))]
-    if "--ansi" in o:
-        lines = ["\x1b[3%dm%s\x1b[0m%s" % (random.randint(1, 7), l[:3], l[3:]) if random.random() < .5 else l for l in lines]
-    sep = "\0" if "--read0" in o else "\n"
-    data = (sep.join(lines) + sep).encode()
-    args = ["-f", query()] + o
-    mine = run(RS, args, data)
-    for k, b in ORACLES.items():
-        theirs = run(b, args, data)
-        if theirs != mine:
-            key = " ".join(o)
-            differ[k][key] += 1
-            first.setdefault((k, key), "seed %d query %r: theirs %r, ours %r" % (i, args[1], theirs[1][:80], mine[1][:80]))
+    data = build(lines, o)
+    compare("seed %d" % i, ["-f", query()] + o, data)
+
+# Inputs of many read blocks: matches on both sides of the cuts, lines longer than a block, no separator at the end.
+BIG = max(N // 50, 1)
+random.seed(-1)
+pool = [line() for _ in range(5000)]
+for i in range(BIG):
+    random.seed(1000000 + i)
+    o = random.choice(OPTS)
+    lines = random.choices(pool, k=random.randint(30000, 80000))
+    if i % 4 == 0:
+        for _ in range(random.randint(1, 3)):
+            lines.insert(random.randrange(len(lines)), "".join(random.choices(pool, k=random.randint(40000, 90000))))
+    data = build(lines, o)
+    if i % 3 == 0:
+        data = data[:-1]
+    # the C version gives up on the exhaustive matcher later than the original, so very long lines go to Go alone
+    compare("big %d (%d bytes)" % (i, len(data)), ["-f", query() if i % 5 else ""] + o, data, ("go",) if i % 4 == 0 else None)
+
+# around the length where the exhaustive matcher gives way to the greedy one: the two put these lines in another order
+for q in ("ab", "abc", "abcd"):
+    edge = 100 * 1024 // len(q)
+    for n in range(edge - 3, edge + 4):
+        long_one = "".join(c + "x" for c in q) + " " + q
+        long_one += "y" * (n - len(long_one))
+        for short in ("x" + "-".join(q), "zz" + q + "zz"):
+            compare("length %d" % n, ["-f", q, "--tiebreak=index"], (long_one + "\n" + short + "\n" + long_one[1:] + "\n").encode(), ("go",))
+
+# the smallest inputs
+for text in ("", "\n", "\n\n", "a", "a\n", "a\n\nb", "\n\na\n"):
+    for o in ([], ["--tac"], ["--no-sort"]):
+        for q in ("", "a", "!a"):
+            compare("tiny %r" % text, ["-f", q] + o, text.encode())
 for k, c in differ.items():
-    print("rust vs %s: %d of %d differ" % (k, sum(c.values()), N))
+    print("rust vs %s: %d of %d differ" % (k, sum(c.values()), compared[k]))
     for key, n in c.most_common():
         print("  %4d  [%s]  %s" % (n, key, first[(k, key)]))
+    for what in slow[k]:
+        print("  no answer from %s within %ds, not compared: %s" % (k, LIMIT, what))
 sys.exit(1 if any(differ.values()) else 0)

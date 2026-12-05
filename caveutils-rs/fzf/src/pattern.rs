@@ -1,10 +1,9 @@
-//! Items, field selection (`--nth`, `--with-nth`, `--delimiter`), the extended-search query language, ranking and the
-//! multi-threaded search. Ported from `fzf/pattern.c`.
+//! Field selection (`--nth`, `--with-nth`, `--delimiter`), the extended-search query language and the rank of a line.
+//! Ported from `fzf/pattern.c`.
 
-use std::borrow::Cow;
 use std::ops::Range;
 
-use crate::algo::{Kind, Needle, Scoring, Scratch, is_space, lower, normalize_char};
+use crate::algo::{Kind, Needle, Scoring, Scratch, Sym, has_subsequence, is_space, leading_spaces, lower, normalize_char, trailing_spaces};
 use crate::ansi;
 use crate::opts::{Case, Crit, Delim, Field, Opts};
 
@@ -24,14 +23,14 @@ fn decode(bytes: &[u8]) -> Vec<char> {
 }
 
 /// The fields of a line, as ranges of characters. They partition the line; each keeps its trailing delimiter.
-fn tokenize(bytes: &[u8], chars: &[char], delim: &Delim) -> Vec<Range<usize>> {
+fn tokenize<S: Sym>(bytes: &[u8], chars: &[S], delim: &Delim) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     match delim {
         // like awk: runs of blanks separate fields and stay at the end of the field before them
         Delim::Awk => {
             let (mut state, mut begin, mut end) = (0, 0, 0);
             for (i, &c) in chars.iter().enumerate() {
-                let white = matches!(c, '\t' | ' ' | '\n');
+                let white = matches!(c.ch(), '\t' | ' ' | '\n');
                 match state {
                     0 if !white => (state, begin, end) = (1, i, i + 1),
                     0 => {}
@@ -57,7 +56,7 @@ fn tokenize(bytes: &[u8], chars: &[char], delim: &Delim) -> Vec<Range<usize>> {
             while !d.is_empty() && pos + d.len() <= bytes.len() {
                 if bytes[pos..pos + d.len()] == d[..] {
                     pos += d.len();
-                    let n = decode(&bytes[start..pos]).len();
+                    let n = S::count(&bytes[start..pos]);
                     out.push(chars_before..chars_before + n);
                     chars_before += n;
                     start = pos;
@@ -91,46 +90,18 @@ fn transform(tokens: &[Range<usize>], fields: &[Field]) -> Vec<Range<usize>> {
         .collect()
 }
 
-pub struct Item<'a> {
-    /// The line as it was read; this is what gets printed.
-    pub orig: &'a [u8],
-    /// What is matched: `--with-nth` applied, escape codes removed.
-    text: Cow<'a, [u8]>,
-    /// Length without the surrounding blanks, in characters.
-    trim: u16,
-}
-
-impl<'a> Item<'a> {
-    pub fn new(opts: &Opts, line: &'a [u8]) -> Item<'a> {
-        let mut text: Cow<'a, [u8]> = Cow::Borrowed(line);
-        if !opts.with_nth.is_empty() {
-            let chars = decode(line);
-            let tokens = tokenize(line, &chars, &opts.delim);
-            let joined: String = transform(&tokens, &opts.with_nth).into_iter().flat_map(|r| chars[r].iter()).collect();
-            text = Cow::Owned(joined.into_bytes());
-        }
-        if opts.ansi && text.contains(&0x1b) {
-            text = Cow::Owned(ansi::strip(&text));
-        }
-        // trailing blanks are not part of a transformed line
-        if !opts.with_nth.is_empty() {
-            let keep = text.len() - text.iter().rev().take_while(|&&b| b == b' ' || b == b'\t').count();
-            text.to_mut().truncate(keep);
-        }
-        let chars = decode(&text);
-        let lead = chars.iter().take_while(|&&c| is_space(c)).count();
-        let trail = chars[lead..].iter().rev().take_while(|&&c| is_space(c)).count();
-        let trim = (chars.len() - lead - trail).min(u16::MAX as usize) as u16;
-        Item { orig: line, text, trim }
-    }
-}
-
 struct Term {
     kind: Kind,
     inverse: bool,
     case_sensitive: bool,
     normalize: bool,
     chars: Vec<char>,
+}
+
+impl Term {
+    fn needle(&self) -> Needle<'_> {
+        Needle { chars: &self.chars, case_sensitive: self.case_sensitive, normalize: self.normalize }
+    }
 }
 
 pub struct Pattern<'o> {
@@ -141,10 +112,12 @@ pub struct Pattern<'o> {
     sortable: bool,
 }
 
+/// Memory a search thread reuses from line to line.
 #[derive(Default)]
-struct Work {
+pub struct Work {
     scratch: Scratch,
     chars: Vec<char>,
+    shown: Vec<u8>,
 }
 
 fn smart_case(case: Case, chars: &[char]) -> bool {
@@ -271,30 +244,77 @@ impl<'o> Pattern<'o> {
         Pattern { opts, scoring: Scoring::new(opts.scheme), sets, sortable }
     }
 
+    /// Whether results are to be put in order of rank.
+    pub fn sorts(&self) -> bool {
+        self.opts.sort && !self.sets.is_empty() && self.sortable
+    }
+
     /// The parts of a line that are searched: all of it, or the `--nth` fields of it.
-    fn fields(&self, text: &[u8], chars: &[char]) -> Vec<Range<usize>> {
+    fn fields<S: Sym>(&self, text: &[u8], chars: &[S]) -> Vec<Range<usize>> {
         let tokens = tokenize(text, chars, &self.opts.delim);
         let mut fields = transform(&tokens, &self.opts.nth);
         // drop the delimiter after the last field, so that a suffix match can work
         if let (Delim::Str(d), Some(last)) = (&self.opts.delim, fields.last_mut()) {
             let d = decode(d);
-            if chars[last.clone()].ends_with(&d) {
+            let field = &chars[last.clone()];
+            if field.len() >= d.len() && field[field.len() - d.len()..].iter().map(|c| c.ch()).eq(d.iter().copied()) {
                 last.end -= d.len();
             }
         }
         fields
     }
 
-    /// The rank of a matching item (smaller is better), or None when it does not match.
-    fn rank(&self, item: &Item, work: &mut Work) -> Option<u64> {
-        decode_into(&item.text, &mut work.chars);
-        let chars = &work.chars[..];
+    /// What is matched of a line when that is not the line itself: `--with-nth` applied, escape codes removed.
+    fn shown(&self, line: &[u8], out: &mut Vec<u8>) {
+        out.clear();
+        if self.opts.with_nth.is_empty() {
+            out.extend_from_slice(line);
+        } else {
+            let chars = decode(line);
+            let tokens = tokenize(line, &chars, &self.opts.delim);
+            let joined: String = transform(&tokens, &self.opts.with_nth).into_iter().flat_map(|r| chars[r].iter()).collect();
+            out.extend_from_slice(joined.as_bytes());
+        }
+        if self.opts.ansi && out.contains(&0x1b) {
+            *out = ansi::strip(out);
+        }
+        // trailing blanks are not part of a transformed line
+        if !self.opts.with_nth.is_empty() {
+            while matches!(out.last(), Some(b' ' | b'\t')) {
+                out.pop();
+            }
+        }
+    }
+
+    /// The rank of a line (smaller is better), or None when it does not match.
+    pub fn rank(&self, line: &[u8], work: &mut Work) -> Option<u64> {
+        if self.sets.is_empty() {
+            return Some(0);
+        }
+        let Work { scratch, chars, shown } = work;
+        let text = if !self.opts.with_nth.is_empty() || (self.opts.ansi && line.contains(&0x1b)) {
+            self.shown(line, shown);
+            &shown[..]
+        } else {
+            line
+        };
+        if text.is_ascii() {
+            // most lines fail here, before anything is scored
+            let possible = self.sets.iter().all(|set| set.iter().any(|t| t.inverse || has_subsequence(text, t.needle())));
+            if possible { self.rank_text(text, text, scratch) } else { None }
+        } else {
+            decode_into(text, chars);
+            self.rank_text(text, &chars[..], scratch)
+        }
+    }
+
+    fn rank_text<S: Sym>(&self, text: &[u8], chars: &[S], scratch: &mut Scratch) -> Option<u64> {
         let whole = [0..chars.len()];
         let chosen;
         let fields: &[Range<usize>] = if self.opts.nth.is_empty() {
             &whole
         } else {
-            chosen = self.fields(&item.text, chars);
+            chosen = self.fields(text, chars);
             &chosen
         };
         let mut score = 0;
@@ -304,9 +324,9 @@ impl<'o> Pattern<'o> {
             let mut matched = false;
             let (mut begin, mut end, mut points) = (0, 0, 0);
             for term in set {
-                let needle = Needle { chars: &term.chars, case_sensitive: term.case_sensitive, normalize: term.normalize };
+                let needle = term.needle();
                 let hit = fields.iter().find_map(|f| {
-                    let m = self.scoring.run(term.kind, self.opts.forward, &chars[f.clone()], needle, self.opts.trace, &mut work.scratch)?;
+                    let m = self.scoring.run(term.kind, self.opts.forward, &chars[f.clone()], needle, self.opts.trace, scratch)?;
                     Some((m.start + f.start, m.end + f.start, m.score))
                 });
                 match hit {
@@ -334,52 +354,32 @@ impl<'o> Pattern<'o> {
             }
         }
         let valid = min_begin != usize::MAX;
-        let first_word = || chars.iter().enumerate().find(|&(i, &c)| i == min_begin || !is_space(c)).map_or(chars.len().saturating_sub(1), |(i, _)| i);
+        let first_word = || chars.iter().enumerate().find(|&(i, c)| i == min_begin || !is_space(c.ch())).map_or(chars.len().saturating_sub(1), |(i, _)| i);
+        // the length of the line without the surrounding blanks
+        let trim = || {
+            let lead = leading_spaces(chars);
+            (chars.len() - lead - trailing_spaces(&chars[lead..])).min(u16::MAX as usize) as u16
+        };
         let mut key = 0u64;
         for (n, crit) in self.opts.criteria.iter().enumerate() {
             let value = match crit {
                 Crit::Score => u16::MAX - clamp16(score as i64),
-                Crit::Length => item.trim,
+                Crit::Length => trim(),
                 Crit::Chunk if valid => {
-                    let begin = (1..=min_begin).rev().find(|&b| is_space(chars[b - 1])).unwrap_or(0);
-                    let end = (max_end..chars.len()).find(|&e| is_space(chars[e])).unwrap_or(chars.len());
+                    let begin = (1..=min_begin).rev().find(|&b| is_space(chars[b - 1].ch())).unwrap_or(0);
+                    let end = (max_end..chars.len()).find(|&e| is_space(chars[e].ch())).unwrap_or(chars.len());
                     clamp16((end - begin) as i64)
                 }
                 Crit::Pathname if valid => {
-                    let last = chars.iter().rposition(|&c| c == '/' || c == '\\').map_or(-1, |i| i as i64);
+                    let last = chars.iter().rposition(|c| matches!(c.ch(), '/' | '\\')).map_or(-1, |i| i as i64);
                     if last <= min_begin as i64 { clamp16(min_begin as i64 - last) } else { u16::MAX }
                 }
                 Crit::Begin if valid => clamp16(min_end as i64 - first_word() as i64),
-                Crit::End if valid => clamp16(65535 - 65535 * (max_end as i64 - first_word() as i64) / (item.trim as i64 + 1)),
+                Crit::End if valid => clamp16(65535 - 65535 * (max_end as i64 - first_word() as i64) / (trim() as i64 + 1)),
                 _ => u16::MAX,
             };
             key |= (value as u64) << (48 - 16 * n);
         }
         Some(key)
-    }
-
-    /// The indices of the matching items in the order they are to be shown.
-    pub fn search(&self, items: &[Item]) -> Vec<usize> {
-        let threads = if items.len() < 2000 { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()).min(16) };
-        let per = items.len().div_ceil(threads).max(1);
-        let one = |base: usize, part: &[Item]| {
-            let mut work = Work::default();
-            part.iter().enumerate().filter_map(|(i, item)| Some((self.rank(item, &mut work)?, base + i))).collect::<Vec<_>>()
-        };
-        let mut hits: Vec<(u64, usize)> = if threads == 1 {
-            one(0, items)
-        } else {
-            std::thread::scope(|s| {
-                let jobs: Vec<_> = items.chunks(per).enumerate().map(|(n, part)| s.spawn(move || one(n * per, part))).collect();
-                jobs.into_iter().flat_map(|j| j.join().expect("a search thread failed")).collect()
-            })
-        };
-        let tac = self.opts.tac;
-        if self.opts.sort && !self.sets.is_empty() && self.sortable {
-            hits.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| if tac { b.1.cmp(&a.1) } else { a.1.cmp(&b.1) }));
-        } else if tac {
-            hits.reverse();
-        }
-        hits.into_iter().map(|h| h.1).collect()
     }
 }

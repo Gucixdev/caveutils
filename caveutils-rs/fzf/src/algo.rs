@@ -3,6 +3,7 @@
 //! prefix, suffix and equal matchers.
 
 use crate::normtab::NORM;
+use crate::scan::find2;
 
 // classes of characters; the order matters: everything from NONWORD down to WHITE ends a word
 const WHITE: usize = 0;
@@ -63,6 +64,64 @@ pub struct Needle<'a> {
     pub normalize: bool,
 }
 
+/// A character of the text. A line of plain ASCII is searched as the bytes it is; any other line is decoded first.
+pub trait Sym: Copy {
+    fn ch(self) -> char;
+    /// The first place in `t` that folds to `pc`.
+    fn find(t: &[Self], n: Needle, pc: char) -> Option<usize>;
+    /// How many characters a piece of the line holds.
+    fn count(bytes: &[u8]) -> usize;
+}
+
+impl Sym for u8 {
+    #[inline]
+    fn ch(self) -> char {
+        self as char
+    }
+    #[inline]
+    fn find(t: &[u8], n: Needle, pc: char) -> Option<usize> {
+        if !pc.is_ascii() {
+            return None;
+        }
+        let a = pc as u8;
+        let b = if n.case_sensitive { a } else { a.to_ascii_uppercase() };
+        // a pattern is lowercased unless case matters, so an upper case letter in it matches nothing then
+        if !n.case_sensitive && a.is_ascii_uppercase() { None } else { find2(t, a, b) }
+    }
+    fn count(bytes: &[u8]) -> usize {
+        bytes.len()
+    }
+}
+
+impl Sym for char {
+    #[inline]
+    fn ch(self) -> char {
+        self
+    }
+    fn find(t: &[char], n: Needle, pc: char) -> Option<usize> {
+        t.iter().position(|&c| fold(c, n) == pc)
+    }
+    fn count(bytes: &[u8]) -> usize {
+        bytes.utf8_chunks().map(|c| c.valid().chars().count() + c.invalid().len()).sum()
+    }
+}
+
+/// Whether the characters of the term occur in this order. Nothing can match without that.
+#[inline]
+pub fn has_subsequence<S: Sym>(mut t: &[S], n: Needle) -> bool {
+    n.chars.iter().all(|&pc| match S::find(t, n, pc) {
+        Some(i) => {
+            t = &t[i + 1..];
+            true
+        }
+        None => false,
+    })
+}
+
+/// Above this many cells (line length times pattern length) the greedy matcher is used, as in the original fzf (the size
+/// of its scratch memory); the answer depends on it, not only the speed.
+const SLAB: usize = 100 * 1024;
+
 /// Memory of the fuzzy matcher, one per thread.
 #[derive(Default)]
 pub struct Scratch {
@@ -90,6 +149,7 @@ pub fn normalize_char(c: char) -> char {
     NORM.binary_search_by_key(&c, |e| e.0).map_or(c, |i| NORM[i].1)
 }
 
+#[inline]
 fn fold(mut c: char, n: Needle) -> char {
     if !n.case_sensitive {
         c = lower(c);
@@ -100,34 +160,29 @@ fn fold(mut c: char, n: Needle) -> char {
     c
 }
 
-pub fn leading_spaces(t: &[char]) -> usize {
-    t.iter().take_while(|&&c| is_space(c)).count()
+pub fn leading_spaces<S: Sym>(t: &[S]) -> usize {
+    t.iter().take_while(|c| is_space(c.ch())).count()
 }
 
-pub fn trailing_spaces(t: &[char]) -> usize {
-    t.iter().rev().take_while(|&&c| is_space(c)).count()
+pub fn trailing_spaces<S: Sym>(t: &[S]) -> usize {
+    t.iter().rev().take_while(|c| is_space(c.ch())).count()
 }
 
 /// The window of the text that can hold a match: from one before the first occurrence of the first pattern character to
 /// the last occurrence of the last one. None when a pattern character is missing.
-fn window(t: &[char], n: Needle) -> Option<(usize, usize)> {
+fn window<S: Sym>(t: &[S], n: Needle) -> Option<(usize, usize)> {
     let (mut first, mut idx, mut last) = (0, 0, 0);
     let mut pc = '\0';
     for (p, &c) in n.chars.iter().enumerate() {
         pc = c;
-        while idx < t.len() && fold(t[idx], n) != pc {
-            idx += 1;
-        }
-        if idx >= t.len() {
-            return None;
-        }
+        idx += S::find(&t[idx..], n, pc)?;
         if p == 0 && idx > 0 {
             first = idx - 1;
         }
         last = idx;
         idx += 1;
     }
-    let end = (last + 1..t.len()).rev().find(|&i| fold(t[i], n) == pc).map_or(last + 1, |i| i + 1);
+    let end = (last + 1..t.len()).rev().find(|&i| fold(t[i].ch(), n) == pc).map_or(last + 1, |i| i + 1);
     Some((first, end))
 }
 
@@ -174,6 +229,7 @@ impl Scoring {
         Scoring { bonus_white, initial_class, ascii, matrix }
     }
 
+    #[inline]
     fn class(&self, c: char) -> usize {
         if c.is_ascii() {
             self.ascii[c as usize] as usize
@@ -192,13 +248,13 @@ impl Scoring {
         }
     }
 
-    fn bonus_at(&self, t: &[char], i: usize) -> i32 {
-        if i == 0 { self.bonus_white } else { self.matrix[self.class(t[i - 1])][self.class(t[i])] as i32 }
+    fn bonus_at<S: Sym>(&self, t: &[S], i: usize) -> i32 {
+        if i == 0 { self.bonus_white } else { self.matrix[self.class(t[i - 1].ch())][self.class(t[i].ch())] as i32 }
     }
 
     /// Runs one matcher. `trace` asks the fuzzy matcher to walk back to the exact first matched character; without it
     /// the start it reports is the first possible one.
-    pub fn run(&self, kind: Kind, forward: bool, t: &[char], n: Needle, trace: bool, sc: &mut Scratch) -> Option<Match> {
+    pub fn run<S: Sym>(&self, kind: Kind, forward: bool, t: &[S], n: Needle, trace: bool, sc: &mut Scratch) -> Option<Match> {
         match kind {
             Kind::Fuzzy => self.fuzzy_v2(forward, t, n, trace, sc),
             Kind::FuzzyV1 => self.fuzzy_v1(forward, t, n),
@@ -210,11 +266,11 @@ impl Scoring {
         }
     }
 
-    fn score(&self, t: &[char], n: Needle, start: usize, end: usize) -> i32 {
+    fn score<S: Sym>(&self, t: &[S], n: Needle, start: usize, end: usize) -> i32 {
         let m = n.chars.len();
         let (mut p, mut score, mut consecutive, mut first_bonus, mut in_gap) = (0, 0, 0, 0, false);
-        let mut prev = if start > 0 { self.class(t[start - 1]) } else { self.initial_class };
-        for &raw in &t[start..end] {
+        let mut prev = if start > 0 { self.class(t[start - 1].ch()) } else { self.initial_class };
+        for raw in t[start..end].iter().map(|c| c.ch()) {
             let cls = self.class(raw);
             if p < m && fold(raw, n) == n.chars[p] {
                 score += SCORE_MATCH;
@@ -242,13 +298,13 @@ impl Scoring {
         score
     }
 
-    fn fuzzy_v1(&self, forward: bool, t: &[char], n: Needle) -> Option<Match> {
+    fn fuzzy_v1<S: Sym>(&self, forward: bool, t: &[S], n: Needle) -> Option<Match> {
         let (m, len) = (n.chars.len(), t.len());
         if m == 0 {
             return Some(Match { start: 0, end: 0, score: 0 });
         }
         window(t, n)?;
-        let at = |i: usize| fold(t[if forward { i } else { len - i - 1 }], n);
+        let at = |i: usize| fold(t[if forward { i } else { len - i - 1 }].ch(), n);
         let pat = |p: usize| n.chars[if forward { p } else { m - p - 1 }];
         let (mut p, mut start, mut end) = (0, None, None);
         for i in 0..len {
@@ -278,7 +334,7 @@ impl Scoring {
         Some(Match { start, end, score: self.score(t, n, start, end) })
     }
 
-    fn fuzzy_v2(&self, forward: bool, t: &[char], n: Needle, trace: bool, sc: &mut Scratch) -> Option<Match> {
+    fn fuzzy_v2<S: Sym>(&self, forward: bool, t: &[S], n: Needle, trace: bool, sc: &mut Scratch) -> Option<Match> {
         let m = n.chars.len();
         if m == 0 {
             return Some(Match { start: 0, end: 0, score: 0 });
@@ -286,7 +342,7 @@ impl Scoring {
         if m > t.len() {
             return None;
         }
-        if t.len().saturating_mul(m) > 1 << 21 || m > 1000 {
+        if t.len().saturating_mul(m) > SLAB || m > 1000 {
             return self.fuzzy_v1(forward, t, n);
         }
         let (min, max) = window(t, n)?;
@@ -301,7 +357,7 @@ impl Scoring {
         first.clear();
         first.resize(m, 0);
         text.clear();
-        text.extend_from_slice(&t[min..max]);
+        text.extend(t[min..max].iter().map(|c| c.ch()));
 
         let better = |score: i32, max: i32| if forward { score > max } else { score >= max };
         let (mut best, mut best_at, mut p, mut last) = (0, 0, 0, 0);
@@ -427,7 +483,7 @@ impl Scoring {
         Some(Match { start: min + j, end: min + best_at + 1, score: best })
     }
 
-    fn exact(&self, forward: bool, boundary: bool, t: &[char], n: Needle) -> Option<Match> {
+    fn exact<S: Sym>(&self, forward: bool, boundary: bool, t: &[S], n: Needle) -> Option<Match> {
         let (m, len) = (n.chars.len() as isize, t.len() as isize);
         if m == 0 {
             return Some(Match { start: 0, end: 0, score: 0 });
@@ -441,7 +497,7 @@ impl Scoring {
         while index < len {
             let i = if forward { index } else { len - index - 1 } as usize;
             let pi = if forward { p } else { m - p - 1 } as usize;
-            let mut ok = n.chars[pi] == fold(t[i], n);
+            let mut ok = n.chars[pi] == fold(t[i].ch(), n);
             if ok {
                 let (head, tail) = (pi == 0, pi == m as usize - 1);
                 if head {
@@ -455,10 +511,10 @@ impl Scoring {
                     }
                     ok = boundary_bonus >= BONUS_BOUNDARY;
                     if ok && head {
-                        ok = i == 0 || self.class(t[i - 1]) <= DELIM;
+                        ok = i == 0 || self.class(t[i - 1].ch()) <= DELIM;
                     }
                     if ok && tail {
-                        ok = i + 1 == t.len() || self.class(t[i + 1]) <= DELIM;
+                        ok = i + 1 == t.len() || self.class(t[i + 1].ch()) <= DELIM;
                     }
                 }
             }
@@ -489,11 +545,11 @@ impl Scoring {
         let score = if boundary {
             let mut score = bonus;
             let mut deduct = bonus - BONUS_BOUNDARY + 1;
-            if start > 0 && t[start - 1] == '_' {
+            if start > 0 && t[start - 1].ch() == '_' {
                 score -= deduct + 1;
                 deduct = 1;
             }
-            if end < t.len() && t[end] == '_' {
+            if end < t.len() && t[end].ch() == '_' {
                 score -= deduct;
             }
             score + SCORE_MATCH * m as i32 + self.bonus_white * (m as i32 + 1)
@@ -503,19 +559,19 @@ impl Scoring {
         Some(Match { start, end, score })
     }
 
-    fn prefix(&self, t: &[char], n: Needle) -> Option<Match> {
+    fn prefix<S: Sym>(&self, t: &[S], n: Needle) -> Option<Match> {
         let m = n.chars.len();
         if m == 0 {
             return Some(Match { start: 0, end: 0, score: 0 });
         }
         let start = if is_space(n.chars[0]) { 0 } else { leading_spaces(t) };
-        if t.len() - start < m || !(0..m).all(|i| fold(t[start + i], n) == n.chars[i]) {
+        if t.len() - start < m || !(0..m).all(|i| fold(t[start + i].ch(), n) == n.chars[i]) {
             return None;
         }
         Some(Match { start, end: start + m, score: self.score(t, n, start, start + m) })
     }
 
-    fn suffix(&self, t: &[char], n: Needle) -> Option<Match> {
+    fn suffix<S: Sym>(&self, t: &[S], n: Needle) -> Option<Match> {
         let m = n.chars.len();
         let mut end = t.len();
         if m == 0 || !is_space(n.chars[m - 1]) {
@@ -525,20 +581,20 @@ impl Scoring {
             return Some(Match { start: end, end, score: 0 });
         }
         let start = end.checked_sub(m)?;
-        if !(0..m).all(|i| fold(t[start + i], n) == n.chars[i]) {
+        if !(0..m).all(|i| fold(t[start + i].ch(), n) == n.chars[i]) {
             return None;
         }
         Some(Match { start, end, score: self.score(t, n, start, end) })
     }
 
-    fn equal(&self, t: &[char], n: Needle) -> Option<Match> {
+    fn equal<S: Sym>(&self, t: &[S], n: Needle) -> Option<Match> {
         let m = n.chars.len();
         if m == 0 {
             return None;
         }
         let lead = if is_space(n.chars[0]) { 0 } else { leading_spaces(t) };
         let trail = if is_space(n.chars[m - 1]) { 0 } else { trailing_spaces(t) };
-        if t.len().checked_sub(lead + trail) != Some(m) || !(0..m).all(|i| fold(t[lead + i], n) == n.chars[i]) {
+        if t.len().checked_sub(lead + trail) != Some(m) || !(0..m).all(|i| fold(t[lead + i].ch(), n) == n.chars[i]) {
             return None;
         }
         let score = (SCORE_MATCH + self.bonus_white) * m as i32 + (BONUS_FIRST_MULT - 1) * self.bonus_white;
