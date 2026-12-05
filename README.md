@@ -6,6 +6,7 @@ README and licence.
 | folder | what it is |
 |---|---|
 | [src](#src-small-tools) | small command-line tools, one C source file and one man page each (table below) |
+| [caveutils-rs](caveutils-rs) | programs of this repo rewritten in Rust; so far the search engine of fzf |
 | [autodemo](autodemo) | scripted, non-interactive demo recorder for GitHub READMEs |
 | [ergokeys](ergokeys) | measures how awkward keyboard shortcuts are to press |
 | [fzf](fzf) | the fuzzy finder of `src`, split into several files |

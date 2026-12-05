@@ -1,0 +1,54 @@
+#!/bin/sh
+# bench - time `fzf -f` of several builds on the same generated input; prints the best of RUNS wall times.
+#
+#   fzf/bench [BINARY...]      default: this Rust build, ~/.local/bin/fzf (C), /usr/bin/fzf (Go)
+#
+# Env: LINES_N (default 1000000), RUNS (default 7), BENCH_DIR (default ${TMPDIR:-/tmp}/fzf-bench, kept for reuse).
+# Fails when the binaries do not print the same bytes.
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+n=${LINES_N:-1000000} runs=${RUNS:-7} dir=${BENCH_DIR:-${TMPDIR:-/tmp}/fzf-bench}
+[ $# -gt 0 ] || set -- "$root/target/release/fzf" "$HOME/.local/bin/fzf" /usr/bin/fzf
+unset FZF_DEFAULT_OPTS
+mkdir -p "$dir"
+paths=$dir/paths-$n.txt long=$dir/long-$n.txt
+[ -s "$paths" ] || awk -v n="$n" 'BEGIN { srand(1); split("src lib test docs build include tools vendor", d, " ")
+	split("main util parse config index readme score algo server", f, " "); split("c h rs go py", e, " ")
+	for (i = 0; i < n; i++) printf "%s/%s/%s_%d.%s\n", d[1+int(rand()*8)], d[1+int(rand()*8)], f[1+int(rand()*9)], i, e[1+int(rand()*5)] }' > "$paths"
+[ -s "$long" ] || awk -v n="$((n / 4))" 'BEGIN { srand(2); split("error warning info request response user session timeout retry connect close read write", w, " ")
+	for (i = 0; i < n; i++) { printf "2026-12-05T10:%02d:%02d host%d", i/60%60, i%60, int(rand()*9); for (k = 0; k < 18; k++) printf " %s", w[1+int(rand()*13)]; printf " id=%d\n", i } }' > "$long"
+
+status=0
+printf '%-8s %-14s %-16s %9s %9s %10s  %s\n' input query options ms MB lines binary
+bench() { # input query options...
+	input=$1 q=$2
+	shift 2
+	first=
+	for b in $BINS; do
+		best=
+		i=0
+		while [ $i -lt "$runs" ]; do
+			s=$(date +%s%N)
+			"$b" -f "$q" "$@" < "$input" > "$dir/out" || [ $? -eq 1 ]
+			t=$(( ($(date +%s%N) - s) / 1000000 ))
+			if [ -z "$best" ] || [ "$t" -lt "$best" ]; then best=$t; fi
+			i=$((i + 1))
+		done
+		rss=-
+		[ ! -x /usr/bin/time ] || rss=$({ /usr/bin/time -f %M "$b" -f "$q" "$@" < "$input" > /dev/null; } 2>&1 | tail -1 | awk '{ printf "%d", $1 / 1024 }')
+		sum=$(cksum < "$dir/out")
+		if [ -z "$first" ]; then first=$sum; elif [ "$sum" != "$first" ]; then status=1; echo "DIFFERENT OUTPUT:"; fi
+		name=$(basename "$input")
+		printf '%-8s %-14s %-16s %9s %9s %10s  %s\n' "${name%%-*}" "$q" "$*" "$best" "$rss" "$(wc -l < "$dir/out")" "$b"
+	done
+}
+BINS=$*
+bench "$paths" sr
+bench "$paths" 'cfg rs'
+bench "$paths" "'main !test"
+bench "$paths" zzzq
+bench "$paths" mainrs --scheme=path
+bench "$paths" ''
+bench "$long" 'retry timeout'
+bench "$long" "'session id=77"
+exit $status

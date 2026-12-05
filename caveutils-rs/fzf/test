@@ -1,0 +1,9 @@
+#!/bin/sh
+# test - everything that checks the Rust fzf: unit tests, the suite of the C version, then random comparison.
+# Env: REAL_FZF (the oracle of the suite, default /usr/bin/fzf), C_FZF, GO_FZF (see difftest).
+set -eu
+cd "$(dirname "$0")/.."
+cargo test --offline -q
+cargo build --release --offline -q
+BIN="$PWD/target/release/fzf" sh ../src/tests/fzf
+fzf/difftest
