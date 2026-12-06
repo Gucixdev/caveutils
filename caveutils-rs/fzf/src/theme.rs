@@ -281,11 +281,14 @@ impl Theme {
             | "list-label" | "input-label" | "header-label" | "footer-label" | "nth" => (Other, false),
             _ => return Err(invalid()),
         };
-        let (mut colour, mut attr, mut given) = (UNSET, 0, false);
+        // attributes add to those the slot has from the start, unless `regular` takes those away
+        let (mut colour, mut attr, mut regular) = (UNSET, 0, false);
         for part in parts.filter(|p| !p.is_empty()) {
             if let Some(bit) = attribute(part) {
+                if bit == 0 {
+                    (attr, regular) = (0, true);
+                }
                 attr |= bit;
-                given = true;
             } else {
                 colour = parse_colour(part).ok_or_else(invalid)?;
             }
@@ -299,8 +302,10 @@ impl Theme {
             if colour != UNSET {
                 style.fg = colour;
             }
-            if given {
+            if regular {
                 style.attr = attr;
+            } else {
+                style.attr |= attr;
             }
         }
         Ok(())
@@ -334,12 +339,24 @@ impl Theme {
         }
         // a scrollbar colour that was asked for goes for the preview too, unless its frame has a colour of its own
         let scrollbar = if self[PreviewBorder].fg == UNSET && self[Scrollbar].fg != UNSET { Scrollbar } else { PreviewBorder };
-        for (slot, from) in [(Separator, Border), (Scrollbar, Border), (Disabled, Info)] {
+        for (slot, from) in [(Separator, Border), (Scrollbar, Border)] {
             let from = self[from];
             let style = &mut self.slots[slot as usize];
             if style.fg == UNSET {
                 style.fg = from.fg;
             }
+        }
+        // what is typed while it does not search looks like what searches, as far as nothing else is asked for
+        let query = self[Query];
+        let disabled = &mut self.slots[Disabled as usize];
+        if disabled.fg == UNSET {
+            disabled.fg = query.fg;
+        }
+        if disabled.bg == UNSET {
+            disabled.bg = query.bg;
+        }
+        if disabled.attr == 0 {
+            disabled.attr = query.attr;
         }
         // the preview takes after the list, its frame after the borders
         for (slot, from) in [(Preview, Normal), (PreviewBorder, Border), (PreviewScrollbar, scrollbar)] {

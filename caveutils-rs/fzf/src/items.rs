@@ -6,9 +6,13 @@ use std::fs::File;
 use std::io::{self, ErrorKind, IsTerminal, Read};
 use std::os::fd::{AsFd, AsRawFd};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::ffi::OsString;
+use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStringExt;
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::scan::find2;
@@ -55,6 +59,8 @@ pub enum Feed {
     /// One of the `--header-lines`.
     Header(Vec<u8>),
     Chunk(Arc<Chunk>),
+    /// The command of a `reload` did not end well; comes before `Done`.
+    Failed,
     /// All has been read, or why it could not be.
     Done(Option<String>),
 }
@@ -206,7 +212,7 @@ fn read(cutter: &mut Cutter) -> io::Result<()> {
     let shell = std::env::var_os("SHELL").filter(|s| !s.is_empty()).unwrap_or_else(|| "sh".into());
     let mut child = Command::new(shell).arg("-c").arg(command).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
     let output = child.stdout.take().ok_or_else(|| io::Error::other("the command has no output"))?;
-    let result = cutter.pump(File::from(std::os::fd::OwnedFd::from(output)));
+    let result = cutter.pump(File::from(OwnedFd::from(output)));
     let _ = child.wait();
     result
 }
@@ -219,4 +225,85 @@ pub fn start(separator: u8, header_lines: usize, to: Sender<Feed>, waker: Waker)
         let _ = cutter.to.send(Feed::Done(error));
         cutter.waker.wake();
     });
+}
+
+/// A command and whether it has been waited for. Until then its number stays its own, and so does its process group.
+struct Running {
+    child: Child,
+    waited: bool,
+}
+
+/// The command of a `reload` at work. Dropping this kills it with everything it started, and removes its files.
+pub struct Reload {
+    running: Arc<Mutex<Running>>,
+    files: Vec<PathBuf>,
+}
+
+impl Drop for Reload {
+    fn drop(&mut self) {
+        if let Ok(mut running) = self.running.lock() {
+            if !running.waited {
+                term::kill_group(running.child.id());
+                let _ = running.child.wait();
+                running.waited = true;
+            }
+        }
+        for file in &self.files {
+            // our own temporary files, made for this one command
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
+/// Starts a command whose output is the input from now on.
+#[allow(clippy::too_many_arguments)]
+pub fn reload(
+    shell: &[String],
+    command: Vec<u8>,
+    env: Vec<(&'static str, OsString)>,
+    files: Vec<PathBuf>,
+    separator: u8,
+    header_lines: usize,
+    to: Sender<Feed>,
+    waker: Waker,
+) -> io::Result<Reload> {
+    let mut process = Command::new(&shell[0]);
+    process.args(&shell[1..]).arg(OsString::from_vec(command)).envs(env).process_group(0);
+    let spawned = process.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(e) => {
+            for file in &files {
+                let _ = std::fs::remove_file(file);
+            }
+            return Err(e);
+        }
+    };
+    let output = child.stdout.take().map(|o| File::from(OwnedFd::from(o)));
+    let running = Arc::new(Mutex::new(Running { child, waited: false }));
+    let reload = Reload { running: running.clone(), files };
+    let output = output.ok_or_else(|| io::Error::other("the command has no output"))?;
+    std::thread::spawn(move || {
+        let mut cutter = Cutter { separator, headers: header_lines, count: 0, to, waker };
+        let _ = cutter.pump(output);
+        // the output is closed; the command may still run for a while
+        let failed = loop {
+            let Ok(mut running) = running.lock() else { return };
+            match running.child.try_wait() {
+                Ok(Some(status)) => {
+                    running.waited = true;
+                    break !status.success();
+                }
+                Ok(None) => drop(running),
+                Err(_) => break false,
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        if failed {
+            let _ = cutter.to.send(Feed::Failed);
+        }
+        let _ = cutter.to.send(Feed::Done(None));
+        cutter.waker.wake();
+    });
+    Ok(reload)
 }

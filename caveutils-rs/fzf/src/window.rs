@@ -238,6 +238,14 @@ impl PreviewWindow {
         self.size > 0 || self.alternative.as_ref().is_some_and(|other| other.size > 0)
     }
 
+    /// Hides or shows the window, with the one that takes its place when it would be small.
+    pub fn set_hidden(&mut self, hidden: bool) {
+        self.hidden = hidden;
+        if let Some(other) = &mut self.alternative {
+            other.set_hidden(hidden);
+        }
+    }
+
     pub fn set_shape(&mut self, shape: Shape) {
         self.shape = shape;
     }

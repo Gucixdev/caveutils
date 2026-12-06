@@ -1,19 +1,23 @@
 //! The interface: what is typed, what is chosen, and the loop that waits for the terminal, the input and the search.
 //! The picture is made in `draw`. Ported from `fzf/ui.c` and `fzf/act.c`.
 
-use std::collections::HashMap;
+mod act;
+
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStringExt;
-use std::process::ExitCode;
+use std::os::unix::process::CommandExt;
+use std::process::{Command, ExitCode};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use crate::ansi;
+use crate::bind::{Action, Event, Keymap, Trigger};
 use crate::draw::{self, ListArea};
 use crate::items::{self, Chunk, Feed};
-use crate::keys::{self, ALT, CTRL, Code, Input, Key, SHIFT};
+use crate::keys::{self, Code, Input, Key};
 use crate::matcher::{Matcher, Matches};
 use crate::opts::{Field, Layout, Opts};
 use crate::pattern::Pattern;
@@ -21,15 +25,44 @@ use crate::placeholder::{self, Item, Source, Wants};
 use crate::preview::{self, Preview};
 use crate::runner::{Job, Runner};
 use crate::screen::Screen;
-use crate::term::{self, Tty};
+use crate::term::{self, Tty, Waker};
 use crate::theme::{self, Theme};
-use crate::window::{Placed, Rect};
+use crate::width::text_width;
+use crate::window::{Placed, PreviewWindow, Rect};
 
 /// A search that is done within this time after typing is drawn together with what was typed.
 const SOON: Duration = Duration::from_millis(8);
 /// No more than one picture in this time for input and results that arrive on their own.
 const FRAME: Duration = Duration::from_millis(16);
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
+/// A `wait` that holds longer than this is told of in the counts.
+const PATIENCE: Duration = Duration::from_millis(200);
+
+/// A search that was asked for.
+struct Asked {
+    query: Vec<u8>,
+    chunks: usize,
+    /// More input was to come.
+    reading: bool,
+    id: u64,
+}
+
+/// What `wait` holds back until the search is done.
+struct Wait {
+    since: Instant,
+    pending: Vec<Action>,
+}
+
+/// The input of a `reload` that has not taken the place of the old one yet.
+#[derive(Default)]
+struct Pending {
+    /// `reload-sync`: not before all of it is there.
+    sync: bool,
+    chunks: Vec<Arc<Chunk>>,
+    headers: Vec<Vec<u8>>,
+    done: bool,
+    failed: bool,
+}
 
 pub struct Ui {
     pub opts: Arc<Opts>,
@@ -47,9 +80,16 @@ pub struct Ui {
     pub reading: bool,
     matcher: Matcher,
     pub matches: Matches,
-    /// The query and the number of chunks of the last search asked for, and the number of its answer.
-    asked: Option<(Vec<u8>, usize, u64)>,
+    asked: Option<Asked>,
     searching: bool,
+    /// The query of `search(...)`, which searches in place of what is typed until that changes.
+    sought: Option<Vec<u8>>,
+    /// `--disabled`, `disable-search`: what is typed does not search.
+    pub paused: bool,
+    /// The query that searched last; it stays while what is typed does not search.
+    looked: Vec<u8>,
+    /// Something besides the query and the input changed what a search finds.
+    dirty: bool,
     /// The line under the pointer and the first line shown, as places in the results.
     pub current: usize,
     pub top: usize,
@@ -58,24 +98,56 @@ pub struct Ui {
     choices: u64,
     pub screen: Screen,
     pub list: ListArea,
+    /// The row of the prompt in the picture there is.
+    pub prompt_row: Option<usize>,
     clicked: Option<(usize, Instant)>,
     pub started: Instant,
     pub preview: Option<Preview>,
     /// How often what is chosen has changed.
     changes: u64,
     /// What the preview was last run for: the line, the changes, and the query where the command asks for it.
-    previewing: Option<(Option<usize>, u64, Vec<u8>)>,
+    previewing: Option<(Option<(u64, usize)>, u64, Vec<u8>)>,
     /// There was room for the preview.
     windowed: bool,
     /// The names of what was done last and of the key that did it, and when something was typed.
-    done: (&'static str, String),
+    done: (String, String),
     typed_at: Instant,
+    /// The bindings as they are now: `unbind` and its relatives change them.
+    keymap: Keymap,
+    /// What has happened and is bound to something, to be acted on.
+    events: VecDeque<Event>,
+    wait: Option<Wait>,
+    /// What `trigger(...)` is in the middle of doing.
+    triggering: Vec<Trigger>,
+    /// A key tried to go back from the start of the query.
+    at_start: bool,
+    pasting: bool,
+    /// The line `focus` was last told of: which input it is of and its number.
+    focused: Option<(u64, usize)>,
+    /// Counts the inputs: every `reload` brings another one.
+    revision: u64,
+    /// The lines of `print(...)`.
+    printed: Vec<String>,
+    shell: Vec<String>,
+    waker: Waker,
+    feed: Receiver<Feed>,
+    running: Option<items::Reload>,
+    pending: Option<Pending>,
+    /// The command of the last `reload`, and whether it failed.
+    reloaded: String,
+    failed: bool,
+    /// `--preview-window` as it was given: `change-preview-window` starts from it.
+    initial_window: PreviewWindow,
 }
 
 enum Outcome {
     /// With the name of the `--expect` key that did it.
     Accept(Option<String>),
+    /// `print-query`.
+    Query,
     Abort,
+    /// A command that takes the place of this program.
+    Become(Box<Command>),
 }
 
 fn theme_of(opts: &Opts) -> Result<Theme, String> {
@@ -100,29 +172,61 @@ impl Ui {
         self.query.iter().collect::<String>().into_bytes()
     }
 
-    /// Asks for a search when the query changed, or when there is new input and no search is under way.
-    fn search(&mut self) {
-        let query = self.query_bytes();
-        let wanted = match &self.asked {
-            None => true,
-            Some((asked, chunks, _)) => *asked != query || (!self.searching && *chunks != self.chunks.len()),
-        };
-        if wanted {
-            let id = self.matcher.search(&query, &self.chunks);
-            self.asked = Some((query, self.chunks.len(), id));
-            self.searching = true;
+    /// The query that is to search now.
+    fn effective(&self) -> Vec<u8> {
+        match &self.sought {
+            Some(query) => query.clone(),
+            None if self.paused => self.looked.clone(),
+            None => self.query_bytes(),
         }
     }
 
+    /// Asks for a search when the query changed, or when there is new input and no search is under way.
+    fn search(&mut self) {
+        let query = self.effective();
+        let chunks = self.chunks.len();
+        let wanted = match &self.asked {
+            None => true,
+            Some(a) => self.dirty || a.query != query || (!self.searching && (a.chunks != chunks || a.reading != self.reading)),
+        };
+        if wanted {
+            let id = self.matcher.search(&query, &self.chunks);
+            self.looked.clone_from(&query);
+            self.asked = Some(Asked { query, chunks, reading: self.reading, id });
+            (self.searching, self.dirty) = (true, false);
+        }
+    }
+
+    /// Whether the results are not yet those of all the input and of the query as it is: what `wait` waits for.
+    fn unsettled(&self) -> bool {
+        let query = self.effective();
+        self.reading
+            || self.searching
+            || self.dirty
+            || self.asked.as_ref().is_none_or(|a| a.query != query || a.reading || a.chunks != self.chunks.len())
+    }
+
     fn receive(&mut self, matches: Matches) {
-        let Some((_, chunks, id)) = self.asked else { return };
-        if matches.id != id {
+        let Some(asked) = &self.asked else { return };
+        if matches.id != asked.id {
             return;
         }
+        let reading = asked.reading;
         // the pointer stays at its place in the results, whatever is there now
-        self.searching = matches.chunks() < chunks;
+        self.searching = matches.chunks() < asked.chunks;
         self.matches = matches;
         self.current = self.current.min(self.matches.found.saturating_sub(1));
+        if !self.searching && !reading {
+            match self.matches.found {
+                0 => self.happened(Event::Zero),
+                1 => self.happened(Event::One),
+                _ => {}
+            }
+            self.happened(Event::Result);
+            self.happened(Event::ResultFinal);
+        } else if self.reading && self.total > 0 {
+            self.happened(Event::Result);
+        }
     }
 
     fn receive_all(&mut self) -> bool {
@@ -157,29 +261,89 @@ impl Ui {
         }
     }
 
-    fn take(&mut self, feed: &Receiver<Feed>) -> Result<bool, String> {
+    /// Takes in what has been read.
+    fn take(&mut self) -> Result<bool, String> {
         let mut any = false;
-        while let Ok(message) = feed.try_recv() {
+        while let Ok(message) = self.feed.try_recv() {
             any = true;
+            if let Some(pending) = &mut self.pending {
+                match message {
+                    Feed::Header(line) => pending.headers.push(line),
+                    Feed::Chunk(chunk) => pending.chunks.push(chunk),
+                    Feed::Failed => pending.failed = true,
+                    Feed::Done(Some(error)) => return Err(error),
+                    Feed::Done(None) => pending.done = true,
+                }
+                if pending.done || (!pending.sync && !(pending.headers.is_empty() && pending.chunks.is_empty())) {
+                    self.replace_input();
+                }
+                continue;
+            }
             match message {
                 Feed::Header(line) => self.headers.push(line),
                 Feed::Chunk(chunk) => {
                     self.total += chunk.len();
                     self.chunks.push(chunk);
                 }
-                Feed::Done(None) => self.reading = false,
+                Feed::Failed => self.failed = true,
                 Feed::Done(Some(error)) => return Err(error),
+                Feed::Done(None) => {
+                    self.reading = false;
+                    self.happened(Event::Load);
+                }
             }
         }
         Ok(any)
     }
 
+    /// Puts the input of a `reload` in the place of the one there was.
+    fn replace_input(&mut self) {
+        let Some(pending) = self.pending.take() else { return };
+        self.total = pending.chunks.iter().map(|c| c.len()).sum();
+        self.chunks = pending.chunks;
+        self.headers = pending.headers;
+        self.selected.clear();
+        self.changes += 1;
+        self.revision += 1;
+        self.matcher.new_input();
+        // the results there are speak of lines that are gone
+        self.matches = Matches::default();
+        self.asked = None;
+        self.forget_search();
+        self.reading = !pending.done;
+        self.failed = pending.failed;
+        if pending.done {
+            self.happened(Event::Load);
+        }
+        self.settle(None);
+    }
+
+    /// The lines changed: they are to be searched again, with no query if what is typed does not search.
+    fn forget_search(&mut self) {
+        self.dirty = true;
+        if self.paused {
+            self.looked.clear();
+        }
+    }
+
+    /// The command of a `reload` that did not end well.
+    pub fn failure(&self) -> Option<&str> {
+        self.failed.then_some(&self.reloaded)
+    }
+
+    /// Whether a `wait` has been holding for long enough to be told of.
+    pub fn waiting(&self) -> bool {
+        self.wait.as_ref().is_some_and(|w| w.since.elapsed() >= PATIENCE)
+    }
+
+    /// Whether what is typed does not search.
+    pub fn sorting(&self) -> bool {
+        self.matcher.sorts()
+    }
+
     /* ----------------------------------------------------------------------------------------------------- editing */
 
     fn insert(&mut self, text: impl IntoIterator<Item = char>) {
-        if self.opts.no_input {
-            return;
-        }
         for c in text {
             self.query.insert(self.cursor, c);
             self.cursor += 1;
@@ -197,28 +361,6 @@ impl Ui {
             self.killed = gone;
         }
         self.cursor = from;
-    }
-
-    fn word_start(&self, is_word: impl Fn(char) -> bool) -> usize {
-        let mut at = self.cursor;
-        while at > 0 && !is_word(self.query[at - 1]) {
-            at -= 1;
-        }
-        while at > 0 && is_word(self.query[at - 1]) {
-            at -= 1;
-        }
-        at
-    }
-
-    fn word_end(&self) -> usize {
-        let mut at = self.cursor;
-        while at < self.query.len() && !word(self.query[at]) {
-            at += 1;
-        }
-        while at < self.query.len() && word(self.query[at]) {
-            at += 1;
-        }
-        at
     }
 
     /* -------------------------------------------------------------------------------------------------------- list */
@@ -248,14 +390,34 @@ impl Ui {
         self.list.rows.saturating_sub(1).max(1) as isize
     }
 
-    fn toggle(&mut self) {
-        let Some((id, _)) = self.matches.get(self.current) else { return };
+    /// Chooses a line; false when as many are chosen as may be.
+    fn select(&mut self, id: usize) -> bool {
+        if self.selected.contains_key(&id) {
+            return true;
+        }
+        if self.selected.len() >= self.opts.multi {
+            return false;
+        }
+        self.choices += 1;
+        self.changes += 1;
+        self.selected.insert(id, self.choices);
+        true
+    }
+
+    fn deselect(&mut self, id: usize) {
         if self.selected.remove(&id).is_some() {
             self.changes += 1;
-        } else if self.selected.len() < self.opts.multi {
-            self.choices += 1;
-            self.changes += 1;
-            self.selected.insert(id, self.choices);
+        }
+    }
+
+    /// Chooses the line under the pointer, or not any more; false when neither could be done.
+    fn toggle(&mut self) -> bool {
+        let Some((id, _)) = self.matches.get(self.current) else { return false };
+        if self.selected.contains_key(&id) {
+            self.deselect(id);
+            true
+        } else {
+            self.select(id)
         }
     }
 
@@ -280,14 +442,6 @@ impl Ui {
         Some(f(preview, placed.as_ref(), &self.opts, &self.theme))
     }
 
-    fn scroll_preview(&mut self, by: isize) {
-        self.with_preview(|preview, placed, opts, theme| {
-            if let Some(placed) = placed {
-                preview.scroll(by, placed, opts, theme);
-            }
-        });
-    }
-
     /// Takes in what the command of the preview has written.
     fn receive_preview(&mut self) -> bool {
         self.with_preview(|preview, placed, opts, theme| preview.receive(placed, opts, theme)).unwrap_or(false)
@@ -297,13 +451,19 @@ impl Ui {
         self.with_preview(|preview, placed, opts, theme| preview.resized(placed, opts, theme));
     }
 
+    /// What the preview of a command is about: it runs again when this changes.
+    fn preview_state(&mut self, template: &str) -> (Option<(u64, usize)>, u64, Vec<u8>) {
+        let query = if placeholder::wants(template).query { self.query_bytes() } else { Vec::new() };
+        (self.focus(), self.changes, query)
+    }
+
     /// Runs the command of the preview again when what it is about has changed. `top` is the terminal row of the first
     /// row of the interface.
     fn refresh_preview(&mut self, top: usize) {
         let opts = self.opts.clone();
         let (Some(template), true) = (&opts.preview, self.preview.is_some()) else { return };
         // not before the results of what is in the query are there
-        if self.matches.id == 0 || self.matches.query != self.query_bytes() {
+        if self.matches.id == 0 || self.matches.query != self.effective() {
             return;
         }
         let (_, placed) = draw::areas(&opts, self.screen.width, self.screen.height);
@@ -313,24 +473,41 @@ impl Ui {
         if placed.is_none() && (opts.preview_window.hidden || opts.preview_window.size > 0) {
             return;
         }
-        let wants = placeholder::wants(template);
-        let focus = self.matches.get(self.current).map(|(id, _)| id);
-        let state = (focus, self.changes, if wants.query { self.query_bytes() } else { Vec::new() });
+        // a window that is there for `preview(...)` alone has no command of its own
+        if template.is_empty() {
+            return;
+        }
+        let state = self.preview_state(template);
         if !appeared && self.previewing.as_ref() == Some(&state) {
             return;
         }
         self.previewing = Some(state);
-        let job = self.preview_job(template, wants, focus, placed.as_ref(), top);
+        let job = self.preview_job(template, placed.as_ref(), top);
         if let Some(preview) = &self.preview {
             preview.run(job);
         }
     }
 
-    /// The command with its placeholders filled in; none when they ask for a line and there is none.
-    fn preview_job(&mut self, template: &str, wants: Wants, focus: Option<usize>, placed: Option<&Placed>, top: usize) -> Option<Job> {
+    /// The command of the preview with its placeholders filled in.
+    fn preview_job(&mut self, template: &str, placed: Option<&Placed>, top: usize) -> Option<Job> {
+        self.fill_in(template, false, true, placed, top)
+    }
+
+    /// A command for an action, with its placeholders filled in.
+    fn job(&mut self, template: &str, force_plus: bool, required: bool, top: usize) -> Option<Job> {
+        self.fill_in(template, force_plus, required, None, top)
+    }
+
+    /// With `required` there is no command when the placeholders ask for a line and there is none.
+    fn fill_in(&mut self, template: &str, force_plus: bool, required: bool, placed: Option<&Placed>, top: usize) -> Option<Job> {
         let opts = self.opts.clone();
+        let wants: Wants = placeholder::wants(template);
         let chosen = self.chosen();
-        if wants.places && !wants.query && !wants.matched && !(wants.selected && !chosen.is_empty()) && focus.is_none() {
+        let focus = self.matches.get(self.current).map(|(id, _)| id);
+        let plus = wants.selected || force_plus;
+        // the placeholders ask for a line and there is none
+        let nothing = wants.places && !wants.query && !wants.matched && !(plus && !chosen.is_empty()) && focus.is_none();
+        if required && nothing {
             return None;
         }
         let found = if wants.matched { self.matches.found } else { 0 };
@@ -343,14 +520,18 @@ impl Ui {
         }
         let matched: Vec<Item> = matched.into_iter().map(item).collect();
         let query: String = self.query.iter().collect();
-        let source = Source { query: &query, prompt: &opts.prompt, action: self.done.0, current: &current, selected: &selected, matched: &matched };
-        let (command, files) = placeholder::expand(&opts, template, &source);
         let offset = preview::start_line(placed, &opts, &current);
+        // `execute-multi` gives all the chosen lines to `{}` too
+        let here: &[Item] = if force_plus { &selected } else { &current };
+        // what is captured is run all the same, with nothing in the places
+        let (here, selected): (&[Item], &[Item]) = if nothing { (&[], &[]) } else { (here, &selected) };
+        let source = Source { query: &query, prompt: &opts.prompt, action: &self.done.0, current: here, selected, matched: &matched };
+        let (command, files) = placeholder::expand(&opts, template, &source);
         let env = self.environment(focus, placed, top);
         Some(Job { command, files, env, offset })
     }
 
-    /// The `FZF_*` variables the command of the preview gets.
+    /// The `FZF_*` variables commands get.
     fn environment(&self, focus: Option<usize>, placed: Option<&Placed>, top: usize) -> Vec<(&'static str, OsString)> {
         let o = &self.opts;
         let idle = self.typed_at.elapsed();
@@ -358,7 +539,7 @@ impl Ui {
         let mut env: Vec<(&'static str, OsString)> = Vec::new();
         let mut set = |name: &'static str, value: String| env.push((name, value.into()));
         set("FZF_QUERY", self.query.iter().collect());
-        set("FZF_ACTION", self.done.0.into());
+        set("FZF_ACTION", self.done.0.clone());
         set("FZF_KEY", self.done.1.clone());
         set("FZF_IDLE_TIME", idle.as_secs().to_string());
         set("FZF_IDLE_TIME_MS", idle.as_millis().to_string());
@@ -374,7 +555,7 @@ impl Ui {
                 set(name, written(fields));
             }
         }
-        set("FZF_INPUT_STATE", if o.no_input { "hidden" } else { "enabled" }.into());
+        set("FZF_INPUT_STATE", if o.no_input { "hidden" } else if self.paused { "disabled" } else { "enabled" }.into());
         set("FZF_TOTAL_COUNT", self.total.to_string());
         set("FZF_MATCH_COUNT", self.matches.found.to_string());
         set("FZF_SELECT_COUNT", self.selected.len().to_string());
@@ -399,131 +580,82 @@ impl Ui {
         env
     }
 
-    /* -------------------------------------------------------------------------------------------------------- keys */
+    /* ------------------------------------------------------------------------------------------------------- mouse */
 
-    fn key(&mut self, key: Key) -> Option<Outcome> {
-        if let Some((_, name)) = self.opts.expect.iter().find(|(k, _)| *k == key) {
-            let name = name.clone();
-            self.settle(None);
-            return Some(Outcome::Accept(Some(name)));
-        }
-        if let Some(done) = names(key) {
-            self.done = done;
-        }
-        let multi = self.opts.multi > 0;
-        match (key.code, key.mods) {
-            (Code::Char('c' | 'g' | 'q'), CTRL) | (Code::Esc, 0) => return Some(Outcome::Abort),
-            (Code::Enter, 0) => {
-                self.settle(None);
-                return Some(Outcome::Accept(None));
-            }
-            (Code::Char('d'), CTRL) if self.query.is_empty() => return Some(Outcome::Abort),
-            (Code::Char('d'), CTRL) | (Code::Delete, 0) => {
-                if self.cursor < self.query.len() {
-                    self.remove(self.cursor + 1, false);
-                }
-            }
-            (Code::Char('h'), CTRL) | (Code::Backspace, 0) => self.remove(self.cursor.saturating_sub(1), false),
-            (Code::Char('a'), CTRL) | (Code::Home, 0) => self.cursor = 0,
-            (Code::Char('e'), CTRL) | (Code::End, 0) => self.cursor = self.query.len(),
-            (Code::Char('b'), CTRL) | (Code::Left, 0) => self.cursor = self.cursor.saturating_sub(1),
-            (Code::Char('f'), CTRL) | (Code::Right, 0) => self.cursor = (self.cursor + 1).min(self.query.len()),
-            (Code::Char('b'), ALT) | (Code::Left, SHIFT) => self.cursor = self.word_start(word),
-            (Code::Char('f'), ALT) | (Code::Right, SHIFT) => self.cursor = self.word_end(),
-            (Code::Char('d'), ALT) => self.remove(self.word_end(), true),
-            (Code::Backspace, ALT) => self.remove(self.word_start(word), true),
-            (Code::Char('w'), CTRL) => self.remove(self.word_start(|c| !c.is_whitespace()), true),
-            (Code::Char('u'), CTRL) => self.remove(0, true),
-            (Code::Char('y'), CTRL) => self.insert(self.killed.clone()),
-            (Code::Char('l'), CTRL) => {
-                self.screen.forget();
-                self.redraw_preview();
-            }
-            (Code::Up, SHIFT) => self.scroll_preview(-1),
-            (Code::Down, SHIFT) => self.scroll_preview(1),
-            (Code::Char('k' | 'p'), CTRL) | (Code::Up, 0) => {
-                self.settle(None);
-                self.up(1, true);
-            }
-            (Code::Char('j' | 'n'), CTRL) | (Code::Down, 0) => {
-                self.settle(None);
-                self.up(-1, true);
-            }
-            (Code::PageUp, 0) => {
-                self.settle(None);
-                self.up(self.page(), false);
-            }
-            (Code::PageDown, 0) => {
-                self.settle(None);
-                self.up(-self.page(), false);
-            }
-            (Code::Tab, 0) if multi => {
-                self.settle(None);
-                self.toggle();
-                self.up(-1, true);
-            }
-            (Code::BackTab, 0) if multi => {
-                self.settle(None);
-                self.toggle();
-                self.up(1, true);
-            }
-            (Code::Char(c), 0) if !c.is_control() => self.insert([c]),
-            _ => {}
-        }
-        None
-    }
-
-    fn mouse(&mut self, key: Key, column: usize, row: usize) -> Option<Outcome> {
+    /// A button or the wheel: what it hits decides which of its bindings is done.
+    fn mouse(&mut self, key: Key, column: usize, row: usize, window: &mut Window) -> Option<Outcome> {
         let opts = self.opts.clone();
         let (list, placed) = draw::areas(&opts, self.screen.width, self.screen.height);
         let on_list = list.holds(column, row);
         match key.code {
             Code::ScrollUp | Code::ScrollDown => {
-                let up = key.code == Code::ScrollUp;
-                // with the scrollbar next to it
-                let on_preview = placed.is_some_and(|p| Rect { width: p.inner.width + 1, ..p.inner }.holds(column, row));
                 if on_list && self.matches.found > 0 {
-                    self.done = (if up { "up" } else { "down" }, "right-click".into());
-                    self.up(if up { 1 } else { -1 }, false);
-                } else if on_preview {
-                    self.scroll_preview(if up { -1 } else { 1 });
+                    return self.key(key, window);
+                }
+                // with the scrollbar next to it
+                if placed.is_some_and(|p| Rect { width: p.inner.width + 1, ..p.inner }.holds(column, row)) {
+                    let code = if key.code == Code::ScrollUp { Code::PreviewScrollUp } else { Code::PreviewScrollDown };
+                    return self.key(Key { code, mods: key.mods }, window);
                 }
             }
             Code::Click | Code::RightClick if on_list => {
-                self.done = ("mouse", if key.code == Code::Click { "click" } else { "right-click" }.into());
+                if !self.opts.no_input && self.prompt_row == Some(row - list.y) {
+                    let at = column.saturating_sub(text_width(&opts.prompt));
+                    self.cursor = (at + self.query_off).min(self.query.len());
+                    return None;
+                }
                 self.settle(None);
                 let place = self.list.place(row - list.y, self.top).filter(|&p| p < self.matches.found)?;
+                let moved = place != self.current;
                 self.current = place;
-                if key.code == Code::RightClick {
-                    if self.opts.multi > 0 {
-                        self.toggle();
-                    }
-                } else if self.clicked.is_some_and(|(r, when)| r == row && when.elapsed() < DOUBLE_CLICK) {
-                    return Some(Outcome::Accept(None));
-                } else {
-                    self.clicked = Some((row, Instant::now()));
+                let double = key.code == Code::Click && self.clicked.is_some_and(|(r, when)| r == row && when.elapsed() < DOUBLE_CLICK);
+                self.clicked = (key.code == Code::Click && !double).then(|| (row, Instant::now()));
+                if double {
+                    return self.key(Key { code: Code::DoubleClick, mods: 0 }, window);
                 }
+                let outcome = self.key(key, window);
+                if moved && outcome.is_none() {
+                    let now = self.focus();
+                    if self.focused != now {
+                        self.focused = now;
+                        return self.event(Event::Focus, window);
+                    }
+                }
+                return outcome;
             }
             _ => {}
         }
         None
     }
 
-    fn handle(&mut self, input: Input, top_row: usize) -> Option<Outcome> {
+    fn handle(&mut self, input: Input, window: &mut Window) -> Option<Outcome> {
         if !matches!(input, Input::Cursor(..)) {
             self.typed_at = Instant::now();
         }
         match input {
-            Input::Key(key) => self.key(key),
-            Input::Mouse(key, column, row) => self.mouse(key, column, row.checked_sub(top_row)?),
+            Input::Key(key) => self.key(key, window),
+            Input::Mouse(key, column, row) => {
+                let row = row.checked_sub(window.top)?;
+                self.mouse(key, column, row, window)
+            }
             // pasted text only fills the query, as in the C version; the original runs pasted control bytes as keys
             Input::Paste(bytes) => {
+                if self.opts.no_input || self.wait.is_some() {
+                    return None;
+                }
                 let text = String::from_utf8_lossy(&bytes);
                 if let Some(last) = text.chars().last() {
-                    self.done = ("bracketed-paste-end", last.to_string());
+                    self.done = ("bracketed-paste-end".into(), last.to_string());
                 }
+                let query = self.query.clone();
                 self.insert(text.chars().map(|c| if matches!(c, '\n' | '\r' | '\t') { ' ' } else { c }).filter(|c| !c.is_control()));
-                None
+                if self.query == query {
+                    return None;
+                }
+                self.sought = None;
+                // the pasted text changes the query once
+                self.pasting = false;
+                self.event(Event::Change, window)
             }
             Input::Cursor(..) => None,
         }
@@ -531,99 +663,39 @@ impl Ui {
 
     /* ------------------------------------------------------------------------------------------------------ output */
 
-    fn print(&mut self, expected: Option<String>, out: &mut impl Write) -> io::Result<bool> {
+    /// What goes to standard output at the end. With `lines` the chosen lines, or else the current one, are among it;
+    /// returns whether there was any.
+    fn print(&mut self, expected: Option<String>, lines: bool, out: &mut impl Write) -> io::Result<bool> {
         let opts = self.opts.clone();
         let end: &[u8] = if opts.print0 { b"\0" } else { b"\n" };
         let query = self.query_bytes();
         let pattern = Pattern::new(&opts, &query);
         let mut text = Vec::new();
-        if opts.print_query {
-            text.extend_from_slice(&query);
+        let mut line = |bytes: &[u8]| {
+            text.extend_from_slice(bytes);
             text.extend_from_slice(end);
+        };
+        if opts.print_query || !lines {
+            line(&query);
         }
-        if !opts.expect.is_empty() {
-            text.extend_from_slice(expected.unwrap_or_default().as_bytes());
-            text.extend_from_slice(end);
+        if lines {
+            if !opts.expect.is_empty() {
+                line(expected.unwrap_or_default().as_bytes());
+            }
+            self.printed.iter().for_each(|p| line(p.as_bytes()));
         }
-        let chosen = self.chosen();
-        let mut any = !chosen.is_empty();
-        for id in chosen {
+        let mut chosen = if lines { self.chosen() } else { Vec::new() };
+        if lines && chosen.is_empty() {
+            chosen.extend(self.matches.get(self.current).map(|(id, _)| id));
+        }
+        for &id in &chosen {
             pattern.accepted(self.line(id), opts.header_lines + id, &mut text);
             text.extend_from_slice(end);
         }
-        if !any {
-            if let Some((id, line)) = self.matches.get(self.current) {
-                pattern.accepted(line, opts.header_lines + id, &mut text);
-                text.extend_from_slice(end);
-                any = true;
-            }
-        }
         out.write_all(&text)?;
         out.flush()?;
-        Ok(any)
+        Ok(!chosen.is_empty())
     }
-}
-
-fn word(c: char) -> bool {
-    c.is_alphanumeric()
-}
-
-/// The names fzf has for what a key does and for the key.
-fn names(key: Key) -> Option<(&'static str, String)> {
-    let action = match (key.code, key.mods) {
-        (Code::Char(_), 0) => "char",
-        (Code::Char('h'), CTRL) => return Some(("backward-delete-char", "ctrl-backspace".into())),
-        (Code::Backspace, 0) => "backward-delete-char",
-        (Code::Char('d'), CTRL) => "delete-char-eof",
-        (Code::Delete, 0) => "delete-char",
-        (Code::Char('a'), CTRL) | (Code::Home, 0) => "beginning-of-line",
-        (Code::Char('e'), CTRL) | (Code::End, 0) => "end-of-line",
-        (Code::Char('b'), CTRL) | (Code::Left, 0) => "backward-char",
-        (Code::Char('f'), CTRL) | (Code::Right, 0) => "forward-char",
-        (Code::Char('b'), ALT) | (Code::Left, SHIFT) => "backward-word",
-        (Code::Char('f'), ALT) | (Code::Right, SHIFT) => "forward-word",
-        (Code::Char('d'), ALT) => "kill-word",
-        (Code::Backspace, ALT) => "backward-kill-word",
-        (Code::Char('w'), CTRL) => "unix-word-rubout",
-        (Code::Char('u'), CTRL) => "unix-line-discard",
-        (Code::Char('y'), CTRL) => "yank",
-        (Code::Char('l'), CTRL) => "clear-screen",
-        (Code::Char('k'), CTRL) | (Code::Up, 0) => "up",
-        (Code::Char('p'), CTRL) => "up-match",
-        (Code::Char('j'), CTRL) | (Code::Down, 0) => "down",
-        (Code::Char('n'), CTRL) => "down-match",
-        (Code::PageUp, 0) => "page-up",
-        (Code::PageDown, 0) => "page-down",
-        (Code::Tab, 0) => "toggle-down",
-        (Code::BackTab, 0) => "toggle-up",
-        (Code::Up, SHIFT) => "preview-up",
-        (Code::Down, SHIFT) => "preview-down",
-        _ => return None,
-    };
-    let base = match key.code {
-        Code::Char(' ') => "space".into(),
-        Code::Char(c) => c.to_string(),
-        Code::Up => "up".into(),
-        Code::Down => "down".into(),
-        Code::Left => "left".into(),
-        Code::Right => "right".into(),
-        Code::Home => "home".into(),
-        Code::End => "end".into(),
-        Code::Delete => "delete".into(),
-        Code::Backspace => "backspace".into(),
-        Code::PageUp => "page-up".into(),
-        Code::PageDown => "page-down".into(),
-        Code::Tab => "tab".into(),
-        Code::BackTab => "shift-tab".into(),
-        _ => return None,
-    };
-    let held = match key.mods {
-        CTRL => "ctrl-",
-        ALT => "alt-",
-        SHIFT => "shift-",
-        _ => "",
-    };
-    Some((action, format!("{held}{base}")))
 }
 
 /// Field index expressions as they are written.
@@ -631,6 +703,25 @@ fn written(fields: &[Field]) -> String {
     let number = |n: i64| if n == 0 { String::new() } else { n.to_string() };
     let one = |f: &Field| if f.begin == f.end && f.begin != 0 { number(f.begin) } else { format!("{}..{}", number(f.begin), number(f.end)) };
     fields.iter().map(one).collect::<Vec<_>>().join(",")
+}
+
+/// What switches the terminal over and what undoes that. `beside`: the interface shares the screen.
+fn modes(opts: &Opts, beside: bool) -> (Vec<u8>, Vec<u8>) {
+    let (mut on, mut off) = (Vec::new(), Vec::new());
+    let other = !beside && !std::env::var("TERM").is_ok_and(|t| t.starts_with("linux"));
+    if other {
+        on.extend_from_slice(b"\x1b[?1049h");
+    }
+    on.extend_from_slice(b"\x1b[?7l\x1b[?2004h");
+    if opts.mouse {
+        on.extend_from_slice(b"\x1b[?1000h\x1b[?1006h");
+        off.extend_from_slice(b"\x1b[?1006l\x1b[?1000l");
+    }
+    off.extend_from_slice(b"\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m");
+    if other {
+        off.extend_from_slice(b"\x1b[?1049l");
+    }
+    (on, off)
 }
 
 /// The terminal and where on it the interface is.
@@ -648,15 +739,8 @@ impl Window {
     fn open(&mut self, ui: &mut Ui) -> io::Result<()> {
         let (rows, columns) = self.tty.size();
         let mut on = Vec::new();
-        let mut off = Vec::new();
         let height = match ui.opts.height {
-            None => {
-                if !std::env::var("TERM").is_ok_and(|t| t.starts_with("linux")) {
-                    on.extend_from_slice(b"\x1b[?1049h");
-                    off.extend_from_slice(b"\x1b[?1049l");
-                }
-                rows
-            }
+            None => rows,
             Some(_) => {
                 let height = draw::height(ui, rows);
                 let (mut row, column) = self.cursor_position()?;
@@ -670,18 +754,36 @@ impl Window {
                 height
             }
         };
-        on.extend_from_slice(b"\x1b[?7l\x1b[?2004h");
-        let mut undo = Vec::new();
-        if ui.opts.mouse {
-            on.extend_from_slice(b"\x1b[?1000h\x1b[?1006h");
-            undo.extend_from_slice(b"\x1b[?1006l\x1b[?1000l");
-        }
-        undo.extend_from_slice(b"\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m");
-        undo.append(&mut off);
+        let (switch, undo) = modes(&ui.opts, ui.opts.height.is_some());
+        on.extend(switch);
         self.tty.switch(&on, &undo)?;
         ui.screen.resize(columns, height);
         self.shown = true;
         Ok(())
+    }
+
+    /// Hands the terminal over to `f` and takes it back.
+    fn lend(&mut self, ui: &mut Ui, f: impl FnOnce(&Tty) -> io::Result<()>) -> io::Result<()> {
+        let beside = ui.opts.height.is_some();
+        self.tty.restore();
+        if beside && self.shown {
+            // what is run gets a screen of its own
+            self.tty.send(b"\x1b[?1049h\x1b[H")?;
+        }
+        term::lend(true);
+        let ran = f(&self.tty);
+        term::lend(false);
+        if beside && self.shown {
+            self.tty.send(b"\x1b[?1049l")?;
+        }
+        self.tty.raw()?;
+        if self.shown {
+            let (on, off) = modes(&ui.opts, beside);
+            self.tty.switch(&on, &off)?;
+            ui.screen.forget();
+            ui.redraw_preview();
+        }
+        ran
     }
 
     /// Row and column of the terminal's cursor, from 1; the first ones when the terminal does not say.
@@ -742,13 +844,13 @@ impl Window {
     }
 }
 
-fn session(ui: &mut Ui, window: &mut Window, feed: &Receiver<Feed>) -> Result<Outcome, String> {
+fn session(ui: &mut Ui, window: &mut Window) -> Result<Outcome, String> {
     let lost = |e: io::Error| format!("the terminal failed: {e}");
     let opts = ui.opts.clone();
     // not to be drawn before the input is read and searched
     let mut holding = opts.select_1 || opts.exit_0 || opts.sync;
     let fitting = opts.height.is_some_and(|h| h.fit);
-    let mut painted = Instant::now();
+    let mut painted: Option<Instant> = None;
     let mut out = Vec::new();
     // whether the last wait ended with something typed or escape bytes ran out of patience
     let mut urgent = true;
@@ -756,7 +858,7 @@ fn session(ui: &mut Ui, window: &mut Window, feed: &Receiver<Feed>) -> Result<Ou
     // something came that is not on the screen yet
     let mut stale = false;
     loop {
-        let news = ui.take(feed)?;
+        let news = ui.take()?;
         let results = ui.receive_all();
         let previewed = ui.receive_preview();
         ui.search();
@@ -774,7 +876,29 @@ fn session(ui: &mut Ui, window: &mut Window, feed: &Receiver<Feed>) -> Result<Ou
             urgent = true;
         }
 
-        // what was typed
+        let ready = !holding && !(fitting && !window.shown && ui.reading && ui.started.elapsed() < Duration::from_secs(1));
+        if ready && !window.shown {
+            ui.settle(Some(SOON));
+            window.open(ui).map_err(lost)?;
+        }
+
+        // what has happened; what that brings about waits for the next round
+        if window.shown {
+            for _ in 0..ui.events.len() {
+                let Some(event) = ui.events.pop_front() else { break };
+                if let Some(outcome) = ui.event(event, window) {
+                    return Ok(outcome);
+                }
+                (urgent, stale) = (true, true);
+            }
+            let held = ui.wait.is_some();
+            if let Some(outcome) = ui.go_on(window) {
+                return Ok(outcome);
+            }
+            urgent |= held && ui.wait.is_none();
+        }
+
+        // what was typed; before the first picture only while that is far off
         let mut typed = false;
         loop {
             let flush = partial_since.is_some_and(|s| s.elapsed() >= Duration::from_millis(keys::patience_ms(&window.typed)));
@@ -783,8 +907,17 @@ fn session(ui: &mut Ui, window: &mut Window, feed: &Receiver<Feed>) -> Result<Ou
             partial_since = None;
             if let Some(input) = input {
                 typed = true;
-                if let Some(outcome) = ui.handle(input, window.top) {
+                let held = ui.wait.is_some();
+                ui.pasting = matches!(input, Input::Paste(_));
+                if let Some(outcome) = ui.handle(input, window) {
                     return Ok(outcome);
+                }
+                // a search that is quickly done does not leave what follows to be thrown away
+                if !held && ui.wait.is_some() {
+                    ui.settle(Some(SOON));
+                    if let Some(outcome) = ui.go_on(window) {
+                        return Ok(outcome);
+                    }
                 }
             }
         }
@@ -799,28 +932,33 @@ fn session(ui: &mut Ui, window: &mut Window, feed: &Receiver<Feed>) -> Result<Ou
         }
         if term::resized() && window.shown {
             window.resize(ui).map_err(lost)?;
+            ui.happened(Event::Resize);
             urgent = true;
         }
 
         // the picture
-        let ready = !holding && !(fitting && !window.shown && ui.reading && ui.started.elapsed() < Duration::from_secs(1));
         let mut timeout = None;
         if ready {
-            let due = !window.shown || typed || urgent || painted.elapsed() >= FRAME;
+            let due = typed || urgent || painted.is_none_or(|p| p.elapsed() >= FRAME);
             if due {
-                if !window.shown {
-                    ui.settle(Some(SOON));
-                    window.open(ui).map_err(lost)?;
-                }
                 window.paint(ui, &mut out).map_err(lost)?;
-                painted = Instant::now();
+                painted = Some(Instant::now());
                 (urgent, stale) = (false, false);
+                let now = ui.focus();
+                if now != ui.focused {
+                    ui.focused = now;
+                    ui.happened(Event::Focus);
+                }
             } else if stale {
-                timeout = Some(FRAME.saturating_sub(painted.elapsed()));
+                timeout = painted.map(|p| FRAME.saturating_sub(p.elapsed()));
             }
             if ui.reading {
                 // the spinner turns
                 timeout = Some(timeout.unwrap_or(Duration::from_millis(100)));
+            }
+            if ui.wait.is_some() && !ui.waiting() {
+                timeout = Some(timeout.map_or(PATIENCE, |t| t.min(PATIENCE)));
+                stale = true;
             }
         } else if fitting && !holding {
             timeout = Some(Duration::from_millis(50));
@@ -828,13 +966,16 @@ fn session(ui: &mut Ui, window: &mut Window, feed: &Receiver<Feed>) -> Result<Ou
         if !window.typed.is_empty() {
             timeout = Some(Duration::from_millis(keys::patience_ms(&window.typed)));
         }
+        if window.shown && !ui.events.is_empty() {
+            timeout = Some(Duration::ZERO);
+        }
         // whatever arrived while this was going on has left a wake-up behind
         window.tty.wait(timeout, &mut window.typed).map_err(lost)?;
     }
 }
 
 /// The program that runs commands, with its arguments: `--with-shell`, or the shell of the user.
-fn shell(opts: &Opts) -> Vec<String> {
+pub fn shell(opts: &Opts) -> Vec<String> {
     let given: Vec<String> = opts.with_shell.iter().flat_map(|s| s.split_whitespace()).map(str::to_string).collect();
     if !given.is_empty() {
         return given;
@@ -846,18 +987,25 @@ pub fn run(opts: Opts) -> Result<ExitCode, String> {
     if let Some(name) = opts.unported.first() {
         return Err(format!("--{name} is not ported yet"));
     }
+    if let Some(name) = opts.unported_binding() {
+        return Err(format!("--bind: {name} is not ported yet"));
+    }
     let opts = Arc::new(opts);
     let theme = theme_of(&opts)?;
     let no_terminal = |e: io::Error| format!("cannot use the terminal: {e}");
     let (mut tty, waker) = Tty::open().map_err(no_terminal)?;
     tty.raw().map_err(no_terminal)?;
     let (to, feed) = mpsc::channel();
-    let matcher = Matcher::start(opts.clone(), waker.try_clone().map_err(no_terminal)?);
+    let another = || waker.try_clone().map_err(no_terminal);
+    let matcher = Matcher::start(opts.clone(), another()?);
+    let shell = shell(&opts);
     let preview = match opts.preview {
-        Some(_) => Some(Preview::new(Runner::start(shell(&opts), waker.try_clone().map_err(no_terminal)?))),
+        Some(_) => Some(Preview::new(Runner::start(shell.clone(), another()?))),
         None => None,
     };
-    items::start(if opts.read0 { 0 } else { b'\n' }, opts.header_lines, to, waker);
+    if opts.start_reload.is_none() {
+        items::start(if opts.read0 { 0 } else { b'\n' }, opts.header_lines, to, another()?);
+    }
     let query: Vec<char> = String::from_utf8_lossy(&opts.query).chars().collect();
     let mut ui = Ui {
         theme,
@@ -873,33 +1021,74 @@ pub fn run(opts: Opts) -> Result<ExitCode, String> {
         matches: Matches::default(),
         asked: None,
         searching: false,
+        sought: None,
+        paused: opts.disabled,
+        looked: Vec::new(),
+        dirty: false,
         current: 0,
         top: 0,
         selected: HashMap::new(),
         choices: 0,
         screen: Screen::default(),
         list: ListArea::default(),
+        prompt_row: None,
         clicked: None,
         started: Instant::now(),
         preview,
         changes: 0,
         previewing: None,
         windowed: false,
-        done: ("start", String::new()),
+        done: ("start".into(), String::new()),
         typed_at: Instant::now(),
-        opts,
+        keymap: opts.keymap.clone(),
+        events: VecDeque::new(),
+        wait: None,
+        triggering: Vec::new(),
+        at_start: false,
+        pasting: false,
+        focused: None,
+        revision: 0,
+        printed: Vec::new(),
+        shell,
+        waker,
+        feed,
+        running: None,
+        pending: None,
+        reloaded: String::new(),
+        failed: false,
+        initial_window: opts.preview_window.clone(),
+        opts: opts.clone(),
     };
+    if let Some((template, sync)) = &opts.start_reload {
+        // the input is what this command writes
+        let job = ui.job(template, false, false, 0);
+        if let Some(job) = job {
+            ui.reload(job, *sync);
+        }
+    }
+    ui.happened(Event::Start);
     let mut window = Window { tty, top: 0, shown: false, typed: Vec::new() };
-    let outcome = session(&mut ui, &mut window, &feed);
+    let outcome = session(&mut ui, &mut window);
     let closed = window.close(&ui);
     let outcome = outcome?;
     closed.map_err(|e| format!("the terminal failed: {e}"))?;
-    match outcome {
-        Outcome::Abort => Ok(ExitCode::from(130)),
-        Outcome::Accept(expected) => match ui.print(expected, &mut io::stdout().lock()) {
-            Ok(any) => Ok(ExitCode::from(if any { 0 } else { 1 })),
-            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(ExitCode::SUCCESS),
-            Err(e) => Err(format!("cannot write: {e}")),
-        },
+    let written = match outcome {
+        Outcome::Abort => return Ok(ExitCode::from(130)),
+        Outcome::Become(mut command) => {
+            // the threads of the preview and of a reload end their commands before this process is another
+            drop(ui);
+            if !io::IsTerminal::is_terminal(&io::stdin()) {
+                command.stdin(window.tty.handle().map_err(no_terminal)?);
+            }
+            let error = command.exec();
+            return Err(format!("become: {error}"));
+        }
+        Outcome::Query => ui.print(None, false, &mut io::stdout().lock()).map(|_| true),
+        Outcome::Accept(expected) => ui.print(expected, true, &mut io::stdout().lock()),
+    };
+    match written {
+        Ok(any) => Ok(ExitCode::from(if any { 0 } else { 1 })),
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(ExitCode::SUCCESS),
+        Err(e) => Err(format!("cannot write: {e}")),
     }
 }

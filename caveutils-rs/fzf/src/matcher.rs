@@ -2,7 +2,7 @@
 //! chunks, a longer query only the lines that matched the shorter one, a shortened query nothing at all.
 
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -129,10 +129,21 @@ impl Matches {
     }
 }
 
+/// What a search depends on besides the query and the lines.
+#[derive(Clone, Default)]
+struct Rules {
+    sort: bool,
+    /// Which input the lines are of: it changes when the input is read anew.
+    input: u64,
+    /// The numbers of the lines that were taken out of the input.
+    denied: Arc<HashSet<usize>>,
+}
+
 struct Request {
     id: u64,
     query: Vec<u8>,
     chunks: Vec<Arc<Chunk>>,
+    rules: Rules,
 }
 
 struct Remembered {
@@ -173,9 +184,20 @@ fn rank_chunk(pattern: &Pattern, opts: &Opts, chunk: &Chunk, among: Option<&Hits
     Hits::Some(hits)
 }
 
+/// The hits of a chunk without the lines that were taken out. What is remembered keeps them.
+fn without(denied: &HashSet<usize>, chunk: &Chunk, hits: Arc<Hits>) -> Arc<Hits> {
+    let out = |line: usize| denied.contains(&(chunk.first + line));
+    let kept = match &*hits {
+        Hits::All if (0..chunk.len()).any(out) => (0..chunk.len()).filter(|&l| !out(l)).map(|l| Hit { key: 0, line: l as u32 }).collect(),
+        Hits::Some(v) if v.iter().any(|h| out(h.line as usize)) => v.iter().copied().filter(|h| !out(h.line as usize)).collect(),
+        _ => return hits,
+    };
+    Arc::new(Hits::Some(kept))
+}
+
 /// None when another query was asked for in the meantime.
 fn answer(opts: &Opts, memory: &mut Vec<Remembered>, request: Request, latest: &AtomicU64) -> Option<Matches> {
-    let Request { id, query, chunks } = request;
+    let Request { id, query, chunks, rules } = request;
     let pattern = Pattern::new(opts, &query);
     // only the results of queries that lead up to this one are of further use
     memory.retain(|r| r.query == query || narrows(opts, &r.query, &query));
@@ -229,6 +251,7 @@ fn answer(opts: &Opts, memory: &mut Vec<Remembered>, request: Request, latest: &
     while held > KEPT && memory.len() > 1 {
         held -= memory.remove(0).hits.iter().map(|h| h.held()).sum::<usize>();
     }
+    let hits = if rules.denied.is_empty() { hits } else { hits.into_iter().zip(&chunks).map(|(h, c)| without(&rules.denied, c, h)).collect() };
     Some(Matches::new(id, query, chunks, hits, sorted, opts.tac))
 }
 
@@ -238,6 +261,9 @@ pub struct Matcher {
     latest: Arc<AtomicU64>,
     query: Vec<u8>,
     id: u64,
+    rules: Rules,
+    /// The rules changed since the last search: the same query asks for another answer.
+    changed: bool,
 }
 
 impl Matcher {
@@ -246,13 +272,21 @@ impl Matcher {
         let (answers, results) = mpsc::channel();
         let latest = Arc::new(AtomicU64::new(0));
         let current = latest.clone();
+        let rules = Rules { sort: opts.sort, ..Rules::default() };
         std::thread::spawn(move || {
             let mut memory = Vec::new();
+            let mut own = Opts::clone(&opts);
+            let mut input = 0;
             while let Ok(mut request) = requests.recv() {
                 while let Ok(newer) = requests.try_recv() {
                     request = newer;
                 }
-                if let Some(matches) = answer(&opts, &mut memory, request, &current) {
+                // what was remembered was ranked otherwise, or is of other lines
+                if own.sort != request.rules.sort || input != request.rules.input {
+                    (own.sort, input) = (request.rules.sort, request.rules.input);
+                    memory.clear();
+                }
+                if let Some(matches) = answer(&own, &mut memory, request, &current) {
                     if answers.send(matches).is_err() {
                         return;
                     }
@@ -260,19 +294,42 @@ impl Matcher {
                 }
             }
         });
-        Matcher { to, results, latest, query: Vec::new(), id: 0 }
+        Matcher { to, results, latest, query: Vec::new(), id: 0, rules, changed: false }
+    }
+
+    pub fn sorts(&self) -> bool {
+        self.rules.sort
+    }
+
+    pub fn toggle_sort(&mut self) {
+        self.rules.sort = !self.rules.sort;
+        self.changed = true;
+    }
+
+    /// Takes lines, by their numbers, out of what searches find from now on.
+    pub fn deny(&mut self, lines: &[usize]) {
+        Arc::make_mut(&mut self.rules.denied).extend(lines);
+        self.changed = true;
+    }
+
+    /// The lines of the coming searches are of an input read anew.
+    pub fn new_input(&mut self) {
+        self.rules.input += 1;
+        self.rules.denied = Arc::default();
+        self.changed = true;
     }
 
     /// Asks for the matches of a query. A search for another query is given up; one for the same query over less input
     /// is allowed to finish. Returns the number the answer will carry.
     pub fn search(&mut self, query: &[u8], chunks: &[Arc<Chunk>]) -> u64 {
-        if self.id == 0 || query != self.query {
+        if self.id == 0 || self.changed || query != self.query {
+            self.changed = false;
             self.id += 1;
             self.query = query.to_vec();
             self.latest.store(self.id, Ordering::Relaxed);
         }
         // the thread lives as long as the sending end does
-        let _ = self.to.send(Request { id: self.id, query: query.to_vec(), chunks: chunks.to_vec() });
+        let _ = self.to.send(Request { id: self.id, query: query.to_vec(), chunks: chunks.to_vec(), rules: self.rules.clone() });
         self.id
     }
 }
@@ -307,7 +364,8 @@ mod tests {
     }
 
     fn ask(opts: &Opts, memory: &mut Vec<Remembered>, id: u64, query: &str, input: &[Arc<Chunk>]) -> Vec<String> {
-        let request = Request { id, query: query.as_bytes().to_vec(), chunks: input.to_vec() };
+        let rules = Rules { sort: opts.sort, ..Rules::default() };
+        let request = Request { id, query: query.as_bytes().to_vec(), chunks: input.to_vec(), rules };
         listed(&mut answer(opts, memory, request, &AtomicU64::new(id)).expect("not canceled"))
     }
 
@@ -323,6 +381,18 @@ mod tests {
         ] {
             assert_eq!(ask(&options(args), &mut Vec::new(), 1, query, &input), want, "{args:?} {query:?}");
         }
+    }
+
+    #[test]
+    fn denied_lines_are_left_out_and_still_remembered() {
+        let input = chunks(&["xxab\nzz\nab", "ab\nxab\nnone"]);
+        let denied = Rules { sort: true, denied: Arc::new([2, 5].into()), ..Rules::default() };
+        let mut memory = Vec::new();
+        for (query, want) in [("ab", &["ab", "xab", "xxab"][..]), ("", &["xxab", "zz", "ab", "xab"])] {
+            let request = Request { id: 1, query: query.as_bytes().to_vec(), chunks: input.clone(), rules: denied.clone() };
+            assert_eq!(listed(&mut answer(&options(&[]), &mut memory, request, &AtomicU64::new(1)).expect("not canceled")), want);
+        }
+        assert_eq!(ask(&options(&[]), &mut memory, 1, "ab", &input), ["ab", "ab", "xab", "xxab"]);
     }
 
     #[test]

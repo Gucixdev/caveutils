@@ -52,6 +52,8 @@ unsafe extern "C" {
 
 static RESIZED: AtomicBool = AtomicBool::new(false);
 static STOPPED: AtomicBool = AtomicBool::new(false);
+/// Set while a command has the terminal: ctrl-c is then meant for it.
+static LENT: AtomicBool = AtomicBool::new(false);
 static WAKE_FD: AtomicI32 = AtomicI32::new(-1);
 /// What a panic has to put back: the tty and its modes, and the text that undoes what was switched on.
 static ON_PANIC: OnceLock<(c_int, Termios)> = OnceLock::new();
@@ -60,7 +62,7 @@ static UNDO: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 extern "C" fn on_signal(number: c_int) {
     if number == SIGWINCH {
         RESIZED.store(true, Ordering::Relaxed);
-    } else {
+    } else if number != SIGINT || !LENT.load(Ordering::Relaxed) {
         STOPPED.store(true, Ordering::Relaxed);
     }
     // SAFETY: write is safe to call from a signal handler; the descriptor stays open for the life of the process.
@@ -72,6 +74,11 @@ extern "C" fn on_signal(number: c_int) {
 /// Whether the terminal changed its size since the last call.
 pub fn resized() -> bool {
     RESIZED.swap(false, Ordering::Relaxed)
+}
+
+/// Whether a command has the terminal from now on.
+pub fn lend(lent: bool) {
+    LENT.store(lent, Ordering::Relaxed);
 }
 
 /// Whether the process was told to end.
@@ -186,6 +193,11 @@ impl Tty {
         unsafe {
             tcsetattr(self.file.as_raw_fd(), TCSANOW, &self.saved);
         }
+    }
+
+    /// Another descriptor of the terminal, as the input or output of a command.
+    pub fn handle(&self) -> io::Result<File> {
+        self.file.try_clone()
     }
 
     pub fn send(&mut self, bytes: &[u8]) -> io::Result<()> {

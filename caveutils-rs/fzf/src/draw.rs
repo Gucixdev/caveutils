@@ -5,7 +5,7 @@ use crate::ansi::{self, Span};
 use crate::opts::{Info, Layout, Opts};
 use crate::pattern::{Pattern, Work};
 use crate::screen::Screen;
-use crate::theme::{BOLD, Slot, Style, Theme};
+use crate::theme::{BOLD, DIM, Slot, Style, Theme};
 use crate::ui::Ui;
 use crate::width::{text_width, width};
 use crate::window::{self, Placed, Position, Rect};
@@ -54,6 +54,7 @@ fn wanted(o: &Opts, part: Part) -> usize {
         Part::Footer => lines_of(&o.footer).len(),
         Part::FooterRule => usize::from(o.footer.is_some() && o.footer_rule),
         Part::List => 0,
+        Part::HeaderLines | Part::Header if o.header_hidden => 0,
         Part::HeaderLines => o.header_lines,
         Part::Header => lines_of(&o.header).len(),
         Part::Info => usize::from(!o.no_input && o.info != Info::Inline),
@@ -92,7 +93,7 @@ pub fn height(ui: &Ui, terminal: usize) -> usize {
         let (least, of_list) = o.min_height;
         rows = rows.max(if of_list { least + others } else { least });
     }
-    let preview = o.preview.as_ref().map(|_| &o.preview_window);
+    let preview = has_preview(o).then_some(&o.preview_window);
     // room for the prompt, a line, and a preview above or below
     let mut least = 3;
     if let Some(p) = preview.filter(|p| p.above_or_below()) {
@@ -119,9 +120,14 @@ pub fn height(ui: &Ui, terminal: usize) -> usize {
     rows.min(terminal)
 }
 
+/// Whether there can be a preview: `--preview` was given a command, or `preview(...)` opened the window.
+fn has_preview(o: &Opts) -> bool {
+    o.preview_forced || o.preview.as_ref().is_some_and(|c| !c.is_empty())
+}
+
 /// Shares a screen between the list with its prompt and the preview.
 pub fn areas(o: &Opts, width: usize, height: usize) -> (Rect, Option<Placed<'_>>) {
-    if o.preview.is_none() {
+    if !has_preview(o) {
         return (Rect { x: 0, y: 0, width, height }, None);
     }
     let input = wanted(o, Part::Info) + wanted(o, Part::Input);
@@ -320,6 +326,7 @@ pub fn draw(ui: &mut Ui) -> Option<(usize, usize)> {
     let pattern = Pattern::new(&opts, &ui.matches.query);
     let mut cursor = None;
     let mut y = 0;
+    ui.prompt_row = None;
     for (part, size) in parts.into_iter().zip(sizes) {
         let size = if matches!(part, Part::List) { rest } else { size };
         let size = size.min(h - y.min(h));
@@ -331,7 +338,7 @@ pub fn draw(ui: &mut Ui) -> Option<(usize, usize)> {
         }
         match part {
             Part::List => list(ui, &look, &pattern, y, size),
-            Part::Input => cursor = input(ui, &look, y),
+            Part::Input => (cursor, ui.prompt_row) = (input(ui, &look, y), Some(y)),
             Part::Info => info(ui, &look, y),
             Part::Header => {
                 for (n, text) in lines_of(&opts.header).into_iter().take(size).enumerate() {
@@ -365,7 +372,8 @@ pub fn draw(ui: &mut Ui) -> Option<(usize, usize)> {
     if let (Some(placed), Some(preview)) = (&placed, &ui.preview) {
         preview.draw(&mut ui.screen, placed, &opts, &theme);
     }
-    cursor.map(|(x, y)| (area.x + x, area.y + y))
+    // no cursor while typing is not listened to
+    cursor.filter(|_| !ui.waiting()).map(|(x, y)| (area.x + x, area.y + y))
 }
 
 /// A line of a header or the footer, indented like the lines of the list.
@@ -379,7 +387,7 @@ fn heading(ui: &mut Ui, look: &Look, y: usize, style: Style, text: &[u8], spans:
 
 /// The first line to show, so that the pointer is in view with `--scroll-off` lines beyond it. As fzf does it: first
 /// enough lines before the pointer, then enough after it, and neither where there is no room for both.
-fn scrolled(top: usize, current: usize, rows: usize, found: usize, scroll_off: usize) -> usize {
+pub fn scrolled(top: usize, current: usize, rows: usize, found: usize, scroll_off: usize) -> usize {
     let least = (current + 1).saturating_sub(rows);
     let most = found.saturating_sub(rows).min(current).max(least);
     let mut top = top.clamp(least, most);
@@ -473,13 +481,22 @@ fn counts(ui: &Ui) -> String {
         usize::MAX => text += &format!(" ({})", ui.selected.len()),
         most => text += &format!(" ({}/{most})", ui.selected.len()),
     }
-    text
+    if ui.opts.toggle_sort {
+        text += if ui.sorting() { " +S" } else { " -S" };
+    }
+    if ui.waiting() {
+        text += " (..)";
+    }
+    match ui.failure() {
+        Some(command) if ui.total == 0 => format!("[Command failed: {command}]"),
+        _ => text,
+    }
 }
 
 /// The counts in at most `room` columns, with dots where they are cut.
 fn fitted(mut text: String, room: usize) -> String {
-    if text.len() > room {
-        text.truncate(room.saturating_sub(2));
+    if text.chars().count() > room {
+        text = text.chars().take(room.saturating_sub(2)).collect();
         text += &".."[..room.min(2)];
     }
     text
@@ -508,7 +525,7 @@ fn info(ui: &mut Ui, look: &Look, y: usize) {
         Info::Hidden | Info::InlineRight => repeat(&mut ui.screen, 0, w.saturating_sub(1), y, &rule, separator),
         Info::Right => {
             let text = fitted(text, w.saturating_sub(1));
-            let start = w.saturating_sub(text.len() + 2);
+            let start = w.saturating_sub(text_width(&text) + 2);
             repeat(&mut ui.screen, 0, start, y, &rule, separator);
             ui.screen.text(start + 1, y, &text, style, w);
         }
@@ -537,7 +554,10 @@ fn input(ui: &mut Ui, look: &Look, y: usize) -> Option<(usize, usize)> {
     let cut = Cut { ellipsis: &look.ellipsis, want: 0, keep_right: opts.keep_right, margin: 0, style: prompt };
     // the query follows what is left of a prompt that was cut, the cursor and the room go by the whole prompt
     let after = line(&mut ui.screen, 0, y, w.saturating_sub(1 + look.bar), &cells, start, &cut);
-    let style = look.of(Slot::Query);
+    let mut style = look.of(if ui.paused { Slot::Disabled } else { Slot::Query });
+    if !ui.paused && ui.waiting() {
+        style.attr |= DIM;
+    }
     let room = w.saturating_sub(start + 1).max(1);
     // a long query stays where it is while the cursor is on the screen with at least half of what could be before it
     let mut before: usize = ui.query[..ui.cursor].iter().map(|&c| width(c)).sum();
@@ -565,7 +585,7 @@ fn input(ui: &mut Ui, look: &Look, y: usize) -> Option<(usize, usize)> {
         let text = counts(ui);
         let inline = opts.info == Info::Inline;
         let lead = opts.info_prefix.clone().unwrap_or_else(|| if inline { " < ".into() } else { String::new() });
-        let mut ix = if inline { end + 1 } else { w.saturating_sub(text.len() + text_width(&lead) + 1) };
+        let mut ix = if inline { end + 1 } else { w.saturating_sub(text_width(&text) + text_width(&lead) + 1) };
         ix = ix.max(start + 1);
         let sign = if ui.reading { look.of(Slot::Spinner) } else { prompt };
         for c in lead.chars() {

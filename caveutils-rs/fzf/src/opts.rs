@@ -5,7 +5,8 @@ use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 
 use crate::algo::Scheme;
-use crate::keys::{self, Key};
+use crate::bind::{self, Keymap, Kind, Trigger};
+use crate::keys::Key;
 use crate::theme::Theme;
 use crate::width::width;
 use crate::window::{self, PreviewWindow, Shape};
@@ -36,12 +37,14 @@ pub struct Field {
     pub end: i64,
 }
 
+#[derive(Clone)]
 pub enum Delim {
     Awk,
     Str(Vec<u8>),
 }
 
 /// A piece of what `--accept-nth` prints.
+#[derive(Clone)]
 pub enum Part {
     Text(Vec<u8>),
     Fields(Vec<Field>),
@@ -75,12 +78,23 @@ pub struct Height {
     pub short_of: bool,
 }
 
+#[derive(Clone)]
 pub struct Opts {
     pub query: Vec<u8>,
     pub select_1: bool,
     pub exit_0: bool,
     pub sync: bool,
     pub expect: Vec<(Key, String)>,
+    /// What `--bind` and `--toggle-sort` gave.
+    binds: Keymap,
+    /// That over the bindings there are from the start.
+    pub keymap: Keymap,
+    /// `reload` or `reload-sync` bound to `start`, which makes the first input; whether it was the latter.
+    pub start_reload: Option<(String, bool)>,
+    /// Some key toggles sorting, and the counts say how it is.
+    pub toggle_sort: bool,
+    /// `--disabled`: the query does not search.
+    pub disabled: bool,
     pub tabstop: usize,
     /// How many lines can be chosen; 0 without `--multi`.
     pub multi: usize,
@@ -105,6 +119,10 @@ pub struct Opts {
     /// The command of `--preview`.
     pub preview: Option<String>,
     pub preview_window: PreviewWindow,
+    /// `preview(...)` opened the window although there is no command of its own.
+    pub preview_forced: bool,
+    /// `hide-header`.
+    pub header_hidden: bool,
     /// `--with-shell`: the program that runs commands, with its arguments.
     pub with_shell: Option<String>,
     pub separator: Option<String>,
@@ -160,11 +178,12 @@ Interface: -q/--query -1/--select-1 -0/--exit-0 --sync -m/--multi[=N] --cycle --
            --height --min-height --info --inline-info --prompt --pointer --marker --gutter --ellipsis --ghost
            --separator --scrollbar --header --header-lines --header-first --footer --footer-border=line|none --no-input
            --color --no-color --highlight-line --no-bold --no-unicode --tabstop --keep-right --no-hscroll --hscroll-off
-           --scroll-off
+           --scroll-off --disabled
+Keys:      --bind --toggle-sort
 Preview:   --preview --preview-window --preview-border --no-preview --with-shell
 Other:     -f/--filter --print-query --accept-nth --read0 --print0 --ansi
 
-Not ported yet: --preview-label --bind --border and the other frames, --margin --padding --wrap --track --history --listen";
+Not ported yet: --preview-label --border and the other frames, --margin --padding --wrap --track --history --listen";
 
 #[derive(Clone, Copy)]
 enum Arg {
@@ -195,7 +214,7 @@ const INTERFACE: &[(&str, char, Arg)] = &[
     ("tmux", '\0', Arg::Maybe), ("walker", '\0', Arg::One), ("walker-root", '\0', Arg::One), ("walker-skip", '\0', Arg::One),
     ("pointer-size", '\0', Arg::One), ("gutter", '\0', Arg::One), ("raw", '\0', Arg::None), ("jump-labels", '\0', Arg::One),
     ("no-preview", '\0', Arg::None), ("bash", '\0', Arg::None), ("zsh", '\0', Arg::None), ("fish", '\0', Arg::None),
-    ("input", '\0', Arg::None),
+    ("input", '\0', Arg::None), ("enabled", '\0', Arg::None), ("phony", '\0', Arg::None), ("toggle-sort", '\0', Arg::One),
 ];
 
 const SEARCH: &[(&str, char, Arg)] = &[
@@ -329,6 +348,11 @@ impl Opts {
             exit_0: false,
             sync: false,
             expect: Vec::new(),
+            binds: Keymap::new(),
+            keymap: Keymap::new(),
+            start_reload: None,
+            toggle_sort: false,
+            disabled: false,
             tabstop: 8,
             multi: 0,
             mouse: true,
@@ -350,6 +374,8 @@ impl Opts {
             scrollbar: None,
             preview: None,
             preview_window: PreviewWindow::default(),
+            preview_forced: false,
+            header_hidden: false,
             with_shell: None,
             separator: None,
             header: None,
@@ -432,11 +458,22 @@ impl Opts {
             "sync" => self.sync = !negated,
             "expect" if negated => self.expect.clear(),
             "expect" => {
-                for key in text.split(',').filter(|k| !k.is_empty()) {
-                    let parsed = keys::parse_name(key).ok_or_else(|| format!("unsupported key: {key}"))?;
-                    self.expect.push((parsed, key.to_string()));
+                for (trigger, written) in bind::chords(&text, "key names required")? {
+                    if let Trigger::Key(key) = trigger {
+                        self.expect.retain(|e| e.0 != key);
+                        self.expect.push((key, written));
+                    }
                 }
             }
+            "bind" if !negated => bind::parse(&mut self.binds, &text)?,
+            "toggle-sort" if !negated => match bind::chords(&text, "key name required")?.as_slice() {
+                [(trigger, _)] => {
+                    self.binds.insert(*trigger, vec![bind::Action::new(Kind::ToggleSort)]);
+                }
+                _ => return Err("multiple keys specified".into()),
+            },
+            "disabled" | "phony" => self.disabled = !negated,
+            "enabled" => self.disabled = negated,
             "tabstop" => self.tabstop = number(name, &text)?.clamp(1, 1000),
             "multi" => {
                 self.multi = match &*text {
@@ -527,13 +564,11 @@ impl Opts {
             }
             "preview-label" => self.refuse("preview-label", !negated && !value.is_empty()),
             "with-shell" => self.with_shell = (!negated && !value.is_empty()).then(|| text.into_owned()),
-            "disabled" => self.refuse("disabled", !negated),
             "track" => self.refuse("track", !negated),
             "id-nth" => self.refuse("id-nth", !negated),
             "wrap" => self.refuse("wrap", !negated),
             "gap" => self.refuse("gap", !negated),
             "history" => self.refuse("history", !negated),
-            "bind" => self.refuse("bind", !negated),
             "hints" => self.refuse("hints", !negated),
             "listen" => self.refuse("listen", !negated),
             "raw" => self.refuse("raw", !negated),
@@ -588,6 +623,18 @@ impl Opts {
             }
         }
         self.trace = self.criteria[1..].iter().any(|c| matches!(c, Crit::Chunk | Crit::Pathname));
+        self.keymap = bind::merged(&self.binds);
+        self.toggle_sort = self.binds.values().flatten().any(|a| a.kind == Kind::ToggleSort);
+        if let Some(list) = self.keymap.get_mut(&Trigger::Event(bind::Event::Start)) {
+            for action in list.extract_if(.., |a| matches!(a.kind, Kind::Reload | Kind::ReloadSync)) {
+                self.start_reload = Some((action.arg, action.kind == Kind::ReloadSync));
+            }
+        }
+    }
+
+    /// The first thing bound that needs a part of fzf that is not there yet.
+    pub fn unported_binding(&self) -> Option<String> {
+        bind::unported(&self.binds)
     }
 }
 
@@ -644,7 +691,12 @@ fn apply(opts: &mut Opts, args: &[Vec<u8>]) -> Result<Option<&'static str>, Stri
             }
             // "--no-color" and its like take nothing
             (Arg::One, None) if !negated => {
-                let next = args.get(i).ok_or_else(|| format!("option requires an argument: {shown}"))?;
+                let next = args.get(i).ok_or_else(|| match name {
+                    "bind" => "bind expression required".into(),
+                    "expect" => "key names required".into(),
+                    "toggle-sort" => "key name required".into(),
+                    _ => format!("option requires an argument: {shown}"),
+                })?;
                 i += 1;
                 next
             }

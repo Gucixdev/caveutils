@@ -2,6 +2,7 @@
 
 mod algo;
 mod ansi;
+mod bind;
 mod draw;
 mod items;
 mod keys;
@@ -21,17 +22,35 @@ mod ui;
 mod width;
 mod window;
 
-use std::io::{self, IsTerminal, Write};
-use std::process::ExitCode;
+use std::io::{self, IsTerminal, Read, Write};
+use std::process::{Child, Command, ExitCode, Stdio};
 
 use opts::{Opts, Parsed};
 use pattern::Pattern;
 
+/// The command of a `reload` bound to `start`: without an interface it runs as it is written.
+fn started(opts: &Opts, command: &str) -> io::Result<Child> {
+    let shell = ui::shell(opts);
+    Command::new(&shell[0]).args(&shell[1..]).arg(command).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
+}
+
 fn filter(opts: &Opts, query: &[u8]) -> Result<ExitCode, String> {
-    let stdin = io::stdin();
-    if stdin.is_terminal() {
-        return Err("no input to filter (pipe candidates to fzf -f)".into());
-    }
+    let mut child = None;
+    let input: Box<dyn Read> = match &opts.start_reload {
+        Some((command, _)) => {
+            let mut started = started(opts, command).map_err(|e| format!("cannot run the command of reload: {e}"))?;
+            let output = started.stdout.take().ok_or("the command of reload has no output")?;
+            child = Some(started);
+            Box::new(output)
+        }
+        None => {
+            let stdin = io::stdin();
+            if stdin.is_terminal() {
+                return Err("no input to filter (pipe candidates to fzf -f)".into());
+            }
+            Box::new(stdin.lock())
+        }
+    };
     let pattern = Pattern::new(opts, query);
     let cannot_read = |e| format!("cannot read the input: {e}");
     let echo = || -> io::Result<()> {
@@ -49,17 +68,28 @@ fn filter(opts: &Opts, query: &[u8]) -> Result<ExitCode, String> {
     };
     let found = if search::streams(opts, &pattern) {
         written(echo())?;
-        search::stream(opts, &pattern, stdin.lock()).map_err(cannot_read)?
+        search::stream(opts, &pattern, input).map_err(cannot_read)?
     } else {
-        let blocks = search::search(opts, &pattern, stdin.lock()).map_err(cannot_read)?;
+        let blocks = search::search(opts, &pattern, input).map_err(cannot_read)?;
         written(echo().and_then(|()| search::print(opts, &pattern, &blocks, &mut io::stdout().lock())))?;
         search::count(&blocks)
     };
+    if let Some(mut child) = child {
+        let _ = child.wait();
+    }
     Ok(ExitCode::from(if found == 0 { 1 } else { 0 }))
 }
 
 fn run() -> Result<ExitCode, String> {
-    let opts = match opts::parse(std::env::var_os("FZF_DEFAULT_OPTS"), std::env::args_os().skip(1))? {
+    let parsed = match opts::parse(std::env::var_os("FZF_DEFAULT_OPTS"), std::env::args_os().skip(1)) {
+        Ok(parsed) => parsed,
+        // what is wrong with the options is said without the name of the program, as the original says it
+        Err(message) => {
+            eprintln!("{message}");
+            return Ok(ExitCode::from(2));
+        }
+    };
+    let opts = match parsed {
         Parsed::Say(text) => {
             let _ = writeln!(io::stdout(), "{text}");
             return Ok(ExitCode::SUCCESS);

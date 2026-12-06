@@ -274,6 +274,16 @@ impl Preview {
         self.runner.run(job);
     }
 
+    /// Whether the end of the output is to stay in sight.
+    pub fn follow(&mut self, follow: bool) {
+        self.following = follow;
+    }
+
+    /// The number of lines of the output.
+    pub fn length(&self) -> usize {
+        self.lines.len()
+    }
+
     /// Takes in what the command has written since the last time; true when the picture changed.
     pub fn receive(&mut self, placed: Option<&Placed>, opts: &Opts, theme: &Theme) -> bool {
         let spec = placed.map_or(&opts.preview_window, |p| p.window);
@@ -382,7 +392,7 @@ impl Preview {
     }
 
     /// Shows the content from another line, if there is anything to scroll.
-    fn scroll_to(&mut self, line: isize, placed: &Placed, opts: &Opts, theme: &Theme) {
+    pub fn scroll_to(&mut self, line: isize, placed: &Placed, opts: &Opts, theme: &Theme) {
         if !self.scrollable {
             return;
         }

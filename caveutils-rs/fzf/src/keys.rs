@@ -1,6 +1,6 @@
 //! Keys, as the terminal sends them and as options name them. Ported from `fzf/term.c` and `fzf/keys.c`.
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Code {
     Char(char),
     Enter,
@@ -24,13 +24,16 @@ pub enum Code {
     RightClick,
     ScrollUp,
     ScrollDown,
+    /// The wheel over the preview.
+    PreviewScrollUp,
+    PreviewScrollDown,
 }
 
 pub const SHIFT: u8 = 1;
 pub const ALT: u8 = 2;
 pub const CTRL: u8 = 4;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Key {
     pub code: Code,
     pub mods: u8,
@@ -227,73 +230,6 @@ fn csi(buf: &[u8], flush: bool) -> Option<(usize, Option<Input>)> {
     Some((used, Some(Input::Key(Key { code, mods }))))
 }
 
-/// A key as `--expect` names it.
-pub fn parse_name(name: &str) -> Option<Key> {
-    let mut mods = 0;
-    let mut rest = name;
-    loop {
-        let lower = rest.to_ascii_lowercase();
-        let prefix = [("ctrl-", CTRL), ("alt-", ALT), ("shift-", SHIFT)]
-            .into_iter()
-            .find(|(p, _)| lower.starts_with(p) && lower.len() > p.len() && lower != "shift-tab");
-        let Some((prefix, bit)) = prefix else { break };
-        mods |= bit;
-        rest = &rest[prefix.len()..];
-    }
-    let lower = rest.to_ascii_lowercase();
-    let code = match &*lower {
-        "enter" | "return" => Code::Enter,
-        "space" => Code::Char(' '),
-        "tab" => Code::Tab,
-        "btab" | "shift-tab" => Code::BackTab,
-        "esc" | "escape" => Code::Esc,
-        "bspace" | "bs" | "backspace" => Code::Backspace,
-        "del" | "delete" => Code::Delete,
-        "ins" | "insert" => Code::Insert,
-        "up" => Code::Up,
-        "down" => Code::Down,
-        "left" => Code::Left,
-        "right" => Code::Right,
-        "home" => Code::Home,
-        "end" => Code::End,
-        "pgup" | "page-up" => Code::PageUp,
-        "pgdn" | "page-down" => Code::PageDown,
-        "click" | "left-click" => Code::Click,
-        "double-click" => Code::DoubleClick,
-        "right-click" => Code::RightClick,
-        "scroll-up" => Code::ScrollUp,
-        "scroll-down" => Code::ScrollDown,
-        _ => match lower.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()) {
-            Some(n @ 1..=12) => Code::F(n),
-            _ => {
-                let mut chars = rest.chars();
-                let c = chars.next()?;
-                if chars.next().is_some() {
-                    return None;
-                }
-                Code::Char(c)
-            }
-        },
-    };
-    if mods & CTRL != 0 {
-        if let Code::Char(c) = code {
-            let c = match c.to_ascii_lowercase() {
-                '/' => '_',
-                '@' => ' ',
-                c => c,
-            };
-            return Some(match c {
-                'i' if mods == CTRL => Key::plain(Code::Tab),
-                'm' if mods == CTRL => Key::plain(Code::Enter),
-                '[' if mods == CTRL => Key::plain(Code::Esc),
-                'a'..='z' | '_' | '\\' | ']' | '^' | ' ' => Key { code: Code::Char(c), mods },
-                _ => return None,
-            });
-        }
-    }
-    Some(Key { code, mods })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -328,16 +264,5 @@ mod tests {
             assert_eq!(decode(partial, false), None, "{partial:?}");
         }
         assert_eq!(decode(b"\x1b", true), Some((1, Some(Input::Key(Key::plain(Code::Esc))))));
-    }
-
-    #[test]
-    fn names() {
-        assert_eq!(parse_name("ctrl-t"), Some(Key::ctrl('t')));
-        assert_eq!(parse_name("ctrl-m"), Some(Key::plain(Code::Enter)));
-        assert_eq!(parse_name("f10"), Some(Key::plain(Code::F(10))));
-        assert_eq!(parse_name("alt-A"), Some(Key { code: Code::Char('A'), mods: ALT }));
-        assert_eq!(parse_name("shift-up"), Some(Key { code: Code::Up, mods: SHIFT }));
-        assert_eq!(parse_name("x"), Some(Key::plain(Code::Char('x'))));
-        assert_eq!(parse_name("nope"), None);
     }
 }
