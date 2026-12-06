@@ -67,8 +67,34 @@ pub fn tokenize<S: Sym>(bytes: &[u8], chars: &[S], delim: &Delim) -> Vec<Range<u
             }
             out.push(chars_before..chars.len());
         }
+        Delim::Regex(regex) => {
+            // each field runs to the end of a delimiter, and the rest of the line is the last
+            let mut begin = 0;
+            for (_, end) in regex.find_all(chars) {
+                out.push(begin..end);
+                begin = end;
+            }
+            if begin < chars.len() {
+                out.push(begin..chars.len());
+            }
+        }
     }
     out
+}
+
+/// How many characters at the end of a field are its delimiter.
+pub fn trailing<S: Sym>(delim: &Delim, field: &[S]) -> usize {
+    match delim {
+        Delim::Awk => 0,
+        Delim::Str(d) => {
+            let d = decode(d);
+            if field.len() >= d.len() && field[field.len() - d.len()..].iter().map(|c| c.ch()).eq(d.iter().copied()) { d.len() } else { 0 }
+        }
+        Delim::Regex(regex) => match regex.find_all(field).last() {
+            Some(&(start, end)) if end == field.len() => end - start,
+            _ => 0,
+        },
+    }
 }
 
 /// One merged range of characters per requested field.
@@ -269,19 +295,16 @@ impl<'o> Pattern<'o> {
     /// The text of a line as the interface shows it (the same as what is matched), and its colours.
     pub fn display(&self, line: &[u8], out: &mut Vec<u8>) -> Vec<Span> {
         out.clear();
-        if self.opts.with_nth.is_empty() {
-            out.extend_from_slice(line);
+        if self.opts.transforms() {
+            self.transformed(line, out);
         } else {
-            let chars = decode(line);
-            let tokens = tokenize(line, &chars, &self.opts.delim);
-            let joined: String = transform(&tokens, &self.opts.with_nth).into_iter().flat_map(|r| chars[r].iter()).collect();
-            out.extend_from_slice(joined.as_bytes());
+            out.extend_from_slice(line);
         }
         let mut spans = Vec::new();
         if self.opts.ansi && out.contains(&0x1b) {
             (*out, spans) = ansi::extract(out);
         }
-        if !self.opts.with_nth.is_empty() {
+        if self.opts.transforms() {
             while matches!(out.last(), Some(b' ' | b'\t')) {
                 out.pop();
             }
@@ -304,15 +327,38 @@ impl<'o> Pattern<'o> {
         }
         let chars = decode(line);
         let tokens = tokenize(line, &chars, &self.opts.delim);
-        for part in &self.opts.accept_nth {
+        self.fill(&self.opts.accept_nth, &chars, &tokens, index, out);
+    }
+
+    /// What `--with-nth` makes of a line: the fields in order, or the template with its fields put in.
+    fn transformed(&self, line: &[u8], out: &mut Vec<u8>) {
+        let chars = decode(line);
+        let tokens = tokenize(line, &chars, &self.opts.delim);
+        match &self.opts.with_template {
+            Some(parts) => self.fill(parts, &chars, &tokens, 0, out),
+            None => {
+                let joined: String = transform(&tokens, &self.opts.with_nth).into_iter().flat_map(|r| chars[r].iter()).collect();
+                out.extend_from_slice(joined.as_bytes());
+            }
+        }
+    }
+
+    /// Writes the parts of a template, each field without the delimiter that ends it.
+    fn fill(&self, parts: &[Part], chars: &[char], tokens: &[Range<usize>], index: usize, out: &mut Vec<u8>) {
+        for part in parts {
             match part {
                 Part::Text(text) => out.extend_from_slice(text),
                 Part::Index => out.extend_from_slice(index.to_string().as_bytes()),
                 Part::Fields(fields) => {
-                    let joined: String = transform(&tokens, fields).into_iter().flat_map(|r| chars[r].iter()).collect();
+                    let joined: String = transform(tokens, fields).into_iter().flat_map(|r| chars[r].iter()).collect();
                     let trimmed = match &self.opts.delim {
                         Delim::Awk => joined.trim_end_matches([' ', '\t', '\n']).as_bytes(),
                         Delim::Str(d) => joined.as_bytes().strip_suffix(&d[..]).unwrap_or(joined.as_bytes()),
+                        Delim::Regex(_) => {
+                            let field: Vec<char> = joined.chars().collect();
+                            let cut = trailing(&self.opts.delim, &field);
+                            &joined.as_bytes()[..joined.len() - field[field.len() - cut..].iter().map(|c| c.len_utf8()).sum::<usize>()]
+                        }
                     };
                     out.extend_from_slice(trimmed);
                 }
@@ -386,12 +432,8 @@ impl<'o> Pattern<'o> {
         let tokens = tokenize(text, chars, &self.opts.delim);
         let mut fields = transform(&tokens, &self.opts.nth);
         // drop the delimiter after the last field, so that a suffix match can work
-        if let (Delim::Str(d), Some(last)) = (&self.opts.delim, fields.last_mut()) {
-            let d = decode(d);
-            let field = &chars[last.clone()];
-            if field.len() >= d.len() && field[field.len() - d.len()..].iter().map(|c| c.ch()).eq(d.iter().copied()) {
-                last.end -= d.len();
-            }
+        if let Some(last) = fields.last_mut() {
+            last.end -= trailing(&self.opts.delim, &chars[last.clone()]);
         }
         fields
     }
@@ -399,19 +441,16 @@ impl<'o> Pattern<'o> {
     /// What is matched of a line when that is not the line itself: `--with-nth` applied, escape codes removed.
     fn shown(&self, line: &[u8], out: &mut Vec<u8>) {
         out.clear();
-        if self.opts.with_nth.is_empty() {
-            out.extend_from_slice(line);
+        if self.opts.transforms() {
+            self.transformed(line, out);
         } else {
-            let chars = decode(line);
-            let tokens = tokenize(line, &chars, &self.opts.delim);
-            let joined: String = transform(&tokens, &self.opts.with_nth).into_iter().flat_map(|r| chars[r].iter()).collect();
-            out.extend_from_slice(joined.as_bytes());
+            out.extend_from_slice(line);
         }
         if self.opts.ansi && out.contains(&0x1b) {
             *out = ansi::strip(out);
         }
         // trailing blanks are not part of a transformed line
-        if !self.opts.with_nth.is_empty() {
+        if self.opts.transforms() {
             while matches!(out.last(), Some(b' ' | b'\t')) {
                 out.pop();
             }
@@ -424,7 +463,7 @@ impl<'o> Pattern<'o> {
             return Some(0);
         }
         let Work { scratch, chars, shown } = work;
-        let text = if !self.opts.with_nth.is_empty() || (self.opts.ansi && line.contains(&0x1b)) {
+        let text = if self.opts.transforms() || (self.opts.ansi && line.contains(&0x1b)) {
             self.shown(line, shown);
             &shown[..]
         } else {

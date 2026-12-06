@@ -231,10 +231,15 @@ fn replace(opts: &Opts, place: &str, source: &Source, out: &mut Vec<u8>, files: 
             None => quote(&line, &mut value),
             Some(fields) => {
                 let mut text = cut(&line, &opts.delim, fields);
-                if let Delim::Str(d) = &opts.delim {
-                    if text.as_bytes().ends_with(d) {
-                        text.truncate(text.len() - d.len());
+                match &opts.delim {
+                    Delim::Str(d) if text.as_bytes().ends_with(d) => text.truncate(text.len() - d.len()),
+                    Delim::Regex(_) => {
+                        let field: Vec<char> = text.chars().collect();
+                        let cut = pattern::trailing(&opts.delim, &field);
+                        let bytes: usize = field[field.len() - cut..].iter().map(|c| c.len_utf8()).sum();
+                        text.truncate(text.len() - bytes);
                     }
+                    _ => {}
                 }
                 let text = if f.keep_space { &text } else { text.trim() };
                 if bare {

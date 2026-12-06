@@ -21,7 +21,7 @@ fzf/latency                    # the interface: time to the first picture and fr
 lean4/run                      # proofs about the search, and the program held to their model (lean4/README.md)
 ```
 
-It does not replace the installed `fzf` yet. The interface does what the original does in the 629 scenarios of
+It does not replace the installed `fzf` yet. The interface does what the original does in the 668 scenarios of
 `fzf/uitest`: the three layouts, `--multi`, headers and footer, `--info`, colour schemes and `--color`, `--height`,
 `--wrap` and `--wrap=word` (`--wrap-sign`, `toggle-wrap`, paging by lines), lines with newlines (`--read0`,
 `--no-multi-line`, `--marker-multi-line`, `toggle-multi-line`), `--raw` (`toggle-raw`, `--gutter-raw`, `up-match`), `--border` (every shape, `--border-label` and its position, `line` under `--height`), `--list-border`, `--input-border`,
@@ -46,8 +46,9 @@ In the interface, on the same 1,000,000 paths, the whole list stood after 35-110
 and 223-256 MB. Keys over 250,000 long log lines are the close case: some of them the original answers sooner.
 `fzf/latency` repeats it; the machine was not idle, so single times spread widely.
 
-Also not ported: regular expression delimiters (`-d '[:/]'`) and `--with-nth` templates; both are refused with a
-message.
+Regular expression delimiters (`-d '[:/]'`, `-d '\\s+'`) run on a small engine of our own (`fzf/src/regex.rs`) for the syntax
+Go's `regexp` has that delimiters use; a pattern outside it is plain text, as in the original. `--with-nth` takes
+templates too (`--with-nth='{2}:{1}'`), except `{n}` in them, which is refused with a message.
 
 ### --typos, which fzf does not have
 

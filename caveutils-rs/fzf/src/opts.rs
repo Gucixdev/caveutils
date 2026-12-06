@@ -42,6 +42,7 @@ pub struct Field {
 pub enum Delim {
     Awk,
     Str(Vec<u8>),
+    Regex(crate::regex::Regex),
 }
 
 /// A piece of what `--accept-nth` prints.
@@ -206,6 +207,8 @@ pub struct Opts {
     pub trace: bool,
     pub nth: Vec<Field>,
     pub with_nth: Vec<Field>,
+    /// `--with-nth` written as a template with fields in braces.
+    pub with_template: Option<Vec<Part>>,
     pub delim: Delim,
     pub filter: Option<Vec<u8>>,
     pub print_query: bool,
@@ -235,7 +238,7 @@ Other:     -f/--filter --print-query --accept-nth --read0 --print0 --ansi
 Not in fzf: --typos: a word of 5 characters or more written without ' ^ $ ! is also found with a mistake in it
            (a character wrong, missing, added, or two swapped), of 9 or more with two
 
-Not ported yet: --header-lines-border --gap --track --history --listen";
+Not ported yet: {n} in --with-nth --header-lines-border --gap --track --history --listen";
 
 #[derive(Clone, Copy)]
 enum Arg {
@@ -326,8 +329,11 @@ fn delimiter(value: &[u8]) -> Result<Delim, String> {
         }
     }
     let single = String::from_utf8_lossy(&d).chars().count() == 1;
+    // a pattern with a special character that is valid as a regular expression is one; any other is plain text
     if !single && d.iter().any(|b| b"\\.+*?()|[]{}^$".contains(b)) {
-        return Err("regular expression delimiters are not ported yet".into());
+        if let Some(regex) = std::str::from_utf8(&d).ok().and_then(crate::regex::Regex::new) {
+            return Ok(Delim::Regex(regex));
+        }
     }
     Ok(Delim::Str(d))
 }
@@ -351,7 +357,7 @@ fn height(value: &str) -> Result<Height, String> {
 /// `--accept-nth`: field expressions, or a text with `{...}` places for field expressions and `{n}`.
 fn template(spec: &str) -> Result<Vec<Part>, String> {
     if !spec.contains('{') {
-        return Ok(vec![Part::Fields(fields(spec)?)]);
+        return fields(spec).map(|f| vec![Part::Fields(f)]).map_err(|_| format!("template should include at least 1 placeholder: {spec}"));
     }
     let mut parts = Vec::new();
     let mut text = String::new();
@@ -382,6 +388,9 @@ fn template(spec: &str) -> Result<Vec<Part>, String> {
     if !text.is_empty() {
         parts.push(Part::Text(text.into_bytes()));
     }
+    if !parts.iter().any(|p| !matches!(p, Part::Text(_))) {
+        return Err(format!("template should include at least 1 placeholder: {spec}"));
+    }
     Ok(parts)
 }
 
@@ -406,6 +415,11 @@ fn tiebreak(value: &str) -> Result<Vec<Crit>, String> {
 }
 
 impl Opts {
+    /// Whether the lines are shown and searched as something other than they are, by `--with-nth`.
+    pub fn transforms(&self) -> bool {
+        !self.with_nth.is_empty() || self.with_template.is_some()
+    }
+
     fn new() -> Opts {
         Opts {
             query: Vec::new(),
@@ -491,6 +505,7 @@ impl Opts {
             trace: false,
             nth: Vec::new(),
             with_nth: Vec::new(),
+            with_template: None,
             delim: Delim::Awk,
             filter: None,
             print_query: false,
@@ -524,8 +539,18 @@ impl Opts {
                 }
             }
             "nth" => self.nth = fields(&text)?,
-            "with-nth" if text.contains('{') => return Err("--with-nth templates are not ported yet".into()),
-            "with-nth" => self.with_nth = fields(&text)?,
+            "with-nth" if text.contains('{') => {
+                let parts = template(&text)?;
+                if parts.iter().any(|p| matches!(p, Part::Index)) {
+                    return Err("{n} in --with-nth is not ported yet".into());
+                }
+                self.with_nth.clear();
+                self.with_template = Some(parts);
+            }
+            "with-nth" => {
+                self.with_template = None;
+                self.with_nth = fields(&text).map_err(|_| format!("template should include at least 1 placeholder: {text}"))?;
+            }
             "delimiter" => self.delim = delimiter(value)?,
             "tac" => self.tac = !negated,
             "sort" => self.sort = !negated,

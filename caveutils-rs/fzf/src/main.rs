@@ -11,6 +11,7 @@ mod matcher;
 mod normtab;
 mod opts;
 mod pattern;
+mod regex;
 mod placeholder;
 mod preview;
 mod runner;
