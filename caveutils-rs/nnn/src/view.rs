@@ -13,7 +13,7 @@ use crate::lines::Lines;
 use crate::ops::{Ask, Line};
 use crate::sys;
 use crate::width::width;
-use crate::{App, HINT_ROWS};
+use crate::{App, HINT_ROWS, preview};
 
 const CONTEXTS: usize = 8;
 /// Narrower than this nothing is listed.
@@ -220,7 +220,7 @@ impl Details {
     }
 }
 
-fn draw_entry(grid: &mut Grid, row: isize, app: &mut App, index: usize, details: Details) {
+fn draw_entry(grid: &mut Grid, row: isize, app: &mut App, index: usize, details: Details, columns: usize) {
     let entry = &app.entries[index];
     let mut column = 0;
     if details != Details::None {
@@ -257,7 +257,7 @@ fn draw_entry(grid: &mut Grid, row: isize, app: &mut App, index: usize, details:
         style = style.reverse().bold();
     }
     // a column before the name and one for the mark after it, which a name without a mark may use
-    let room = grid.columns.saturating_sub(details.columns() + 2) + usize::from(mark.is_none());
+    let room = columns.saturating_sub(details.columns() + 2) + usize::from(mark.is_none());
     let name = printable(entry.name_bytes());
     let filter = app.typing.as_ref().and_then(|p| p.before.as_ref()).unwrap_or(&app.filter);
     let dim = filter::matched(filter, &entry.name);
@@ -310,7 +310,9 @@ fn corner(app: &mut App) -> String {
 }
 
 fn draw_list(grid: &mut Grid, app: &mut App) {
-    let columns = grid.columns;
+    let full = grid.columns;
+    // with the preview the list has the left half
+    let columns = preview::list_columns(app.preview, full);
     let list_end = grid.rows as isize - HINT_ROWS;
     let top = isize::from(app.caption_shown(grid.rows)) + 1;
     let rows = app.listed_rows(grid.rows);
@@ -331,7 +333,7 @@ fn draw_list(grid: &mut Grid, app: &mut App) {
     let first = app.cursor.first;
     let end = app.listed.min(first + rows.max(0) as usize);
     for (line, index) in (first..end).enumerate() {
-        draw_entry(grid, top + 1 + line as isize, app, index, details);
+        draw_entry(grid, top + 1 + line as isize, app, index, details, columns);
     }
     if end < app.listed {
         grid.put(list_end - 2, 0, "v", Style::default());
@@ -361,9 +363,10 @@ fn draw_list(grid: &mut Grid, app: &mut App) {
     }
 
     let corner = corner(app);
-    if !corner.is_empty() && corner.len() + 2 < columns.saturating_sub(path_end) {
-        grid.put(0, columns - corner.len() - 1, &corner, Style::default().dim());
+    if !corner.is_empty() && corner.len() + 2 < full.saturating_sub(path_end) {
+        grid.put(0, full - corner.len() - 1, &corner, Style::default().dim());
     }
+    preview::draw(grid, app, list_end);
 }
 
 fn draw_hints(grid: &mut Grid) {
@@ -411,7 +414,9 @@ fn draw_status(grid: &mut Grid, app: &mut App) {
     } else {
         if app.file_info && last > 0 {
             let info = app.describe();
-            grid.flow((last - 1, 2), &info, style);
+            // `file` ends its answer with a newline, which clears the rest of the row (the border of the preview)
+            let end = grid.flow((last - 1, 2), &info, style);
+            clear_after(grid, end);
         }
         let entry = &app.entries[app.cursor.at];
         let hidden = if app.shown.hidden { "H " } else { "" };
@@ -478,7 +483,8 @@ fn draw_prompt(grid: &mut Grid, app: &mut App) -> Option<(usize, usize)> {
         let right = if info.is_empty() {
             format!("{hidden}{}", app.filter.described())
         } else {
-            grid.flow((last - 1, 2), &info, app.colours.current());
+            let end = grid.flow((last - 1, 2), &info, app.colours.current());
+            clear_after(grid, end);
             if app.shown.hidden { "H ".into() } else { String::new() }
         };
         if let Some(column) = grid.columns.checked_sub(right.len()) {

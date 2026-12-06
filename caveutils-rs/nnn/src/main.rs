@@ -9,6 +9,7 @@ mod grid;
 mod keys;
 mod lines;
 mod ops;
+mod preview;
 mod run;
 mod selection;
 mod sys;
@@ -24,6 +25,7 @@ mod view;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
@@ -62,7 +64,7 @@ This is a port in progress: the list, moving around, the filter, the selection a
 NNN_CAPTION, NNN_SEL and NNN_TRASH are read as by the C version.";
 
 /// Keys of the C version that do nothing here yet.
-const NOT_YET: &str = "?*:;=>0'123456789BEJPRTbcfprstuwz";
+const NOT_YET: &str = "?*:;=>0'123456789BEJRTbcfprstuwz";
 const NOT_YET_CTRL: &str = "fnqtwj";
 
 pub struct App {
@@ -107,6 +109,12 @@ pub struct App {
     corner: String,
     /// The last answer of `file` and what it was about.
     described: Option<(PathBuf, i64, u64, String)>,
+    /// The preview pane is on (`P`).
+    preview: bool,
+    /// What the pane showed of the last file that is not text.
+    preview_cache: Option<preview::Cached>,
+    /// Keys are waiting: the pane does not spend time on a file that is gone in a moment.
+    keys_waiting: bool,
 }
 
 /// The filter being typed.
@@ -555,6 +563,7 @@ impl App {
                 self.reload(rows);
             }
             Char('e') => self.edit(),
+            Char('P') => self.preview = !self.preview,
             Char('!') => self.shell(),
             Char(']') => self.commands(),
             Char('o') | Ctrl('o') => self.open_with(),
@@ -769,6 +778,9 @@ fn run() -> Result<ExitCode, String> {
         colours: Colours::new(text("NNN_COLORS").as_deref(), text("NNN_FCOLORS").as_deref()),
         corner: text("NNN_BAR").unwrap_or_else(|| "time date disc cloc".into()),
         described: None,
+        preview: false,
+        preview_cache: None,
+        keys_waiting: false,
     };
 
     let lost = |e: io::Error| format!("the terminal: {}", sys::error_text(&e));
@@ -781,8 +793,10 @@ fn run() -> Result<ExitCode, String> {
     // where the cursor of the terminal is shown, while something is typed
     let mut caret = None;
     let mut input = Vec::new();
+    let waiting = tty.handle().map_err(lost)?;
     let quit = 'run: loop {
         app.counter.take();
+        app.keys_waiting = term::readable(waiting.as_raw_fd(), 0);
         app.screen_rows = rows;
         let mut grid = Grid::new(rows, columns);
         let at = view::draw(&mut grid, &mut app);

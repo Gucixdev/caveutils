@@ -114,7 +114,52 @@ def ops(tree):
     os.symlink("top1", os.path.join(tree, "toplink"))
     os.chmod(os.path.join(tree, "locked"), 0o555)
 
-TREES = {"plain": plain, "many": many, "odd": odd, "ops": ops}
+def pv(tree):
+    """What the preview pane shows: text of every shape, binaries, a tar, links, trees of directories."""
+    j = lambda *p: os.path.join(tree, *p)
+    for d in ("deep/a/b/c/d/e", "wide", "weird", ".dot", "emptydir", "closed"):
+        os.makedirs(j(d))
+    for i in range(60):
+        os.makedirs(j("wide", f"d{i:02}", "in"))
+        write(j("wide", f"d{i:02}", "f"), 3)
+    write(j("deep/a/b/c/d/e/f.txt"), 4)
+    write(j("deep/a/top.txt"), 4)
+    for name in ("it's", "with space", "中文", "UPPER", "a" * 70):
+        write(j("weird", name), 3)
+    write(j(".dot/inner"), 3)
+    write(j(".dotfile"), 3)
+    write(j("closed/x"), 3)
+    os.chmod(j("closed"), 0)
+    long = ("abcdefghij" * 20 + "\n") + "x" * 5000 + "\nafter the long one\n" + "a\tb\tc\n" + "\x1b[1;31mred\x1b[0m plain \x1b[2Kcut\n"
+    long += "dos line\r\nbell \x07 form\x0c feed\n" + "中文" * 40 + "\n" + "é" * 100 + "\n" + "\n\n" + "ä" * 44 + "\n"
+    long += "z" * 600 + "\0" + "not shown\n"
+    with open(j("long.txt"), "w") as f:
+        f.write(long)
+    with open(j("big.txt"), "w") as f:
+        f.write("".join(f"line {n}\n" for n in range(6000)))
+    write(j("short.txt"), 11, "one\ntwo\n3\n")
+    write(j("noeol"), 5, "abcde")
+    write(j("tall.txt"), 80, "r\n")
+    write(j("empty"), 0)
+    for name, head in [("elf.bin", b"\x7fELF"), ("doc.pdf", b"%PDF-1.4\n"), ("pack.zip", b"PK\x03\x04"), ("data.db", b"SQLite format 3\0"), ("gz.gz", b"\x1f\x8b\x08"),
+                       ("zeros", b"a\0b\n"), ("ctl", b"abc\x01def\n"), ("sync", b"\xff\xfbxx")]:
+        with open(j(name), "wb") as f:
+            f.write(head + bytes(range(65, 91)) * 4)
+    import io, tarfile
+    with tarfile.open(j("some.tar"), "w") as t:
+        for name, text in (("one", b"1\n"), ("two", b"22\n")):
+            info = tarfile.TarInfo(name)
+            info.size, info.mtime, info.mode = len(text), 1700000000, 0o644
+            t.addfile(info, io.BytesIO(text))
+    write(j("secret"), 10)
+    os.chmod(j("secret"), 0)
+    os.mkfifo(j("pipe"))
+    for target, name in [("long.txt", "link-text"), ("deep", "link-dir"), ("nowhere", "link-broken"), ("link-text", "link-chain"),
+                         ("pipe", "link-pipe"), ("zeros", "link-bin"), ("empty", "link-empty")]:
+        os.symlink(target, j(name))
+    os.symlink("a" * 60 + "/" + "b" * 60, j("link-long"))
+
+TREES = {"plain": plain, "many": many, "odd": odd, "ops": ops, "pv": pv}
 ALIAS = "-Hdiu"
 
 def down(n):
@@ -260,6 +305,33 @@ S = {
     "run-open-cancel": ("ops", [ALIAS], [["o"], ["Esc"], ["o"], ["Enter"], ["o"], list("x/"), ["Enter"], ["o"], list("fakeedit"), ["Enter"], ["x"], ["o"], list("fakeedit"), ["Enter"], ["Esc"]]),
     "run-open-empty": ("ops", [ALIAS], [["j"] * 2, ["Enter"], ["o"], ["C-o"]]),
     "run-open-ctrl": ("ops", [ALIAS], [["j"], ["C-o"], list("fakeedit"), ["Enter"], ["c"]]),
+    "preview-on": ("plain", [ALIAS], [["P"], ["j"], ["P"], ["P"]]),
+    "preview-walk": ("pv", ["-Hdu"], [["P"]] + [["j"]] * 40, (140, 24)),
+    "preview-walk-up": ("pv", ["-Hdu"], [["G"], ["P"]] + [["k"]] * 36, (140, 24)),
+    "preview-plain": ("plain", [ALIAS], [["P"]] + [["j"]] * 16),
+    "preview-odd": ("odd", ["-Hdu"], [["P"]] + [["j"]] * 30 + [["G"], ["k"], ["k"]], (140, 24)),
+    "preview-enter": ("pv", [ALIAS], [["P"], ["Enter"], ["j"], ["Enter"], ["Left"], ["Left"], ["j"]]),
+    "preview-depth-1": ("pv", ["$NNN_TREE_DEPTH=1", ALIAS], [["P"], ["Enter"], ["Left"], ["j"], ["j"]]),
+    "preview-depth-2": ("pv", ["$NNN_TREE_DEPTH=2", ALIAS], [["P"], ["j"], ["j"]]),
+    "preview-depth-0": ("pv", ["$NNN_TREE_DEPTH=0", ALIAS], [["P"], ["j"]]),
+    "preview-depth-word": ("pv", ["$NNN_TREE_DEPTH=x", ALIAS], [["P"], ["j"]]),
+    "preview-depth-big": ("pv", ["$NNN_TREE_DEPTH=99", ALIAS], [["P"], ["j"], ["j"]]),
+    "preview-depth-minus": ("pv", ["$NNN_TREE_DEPTH=-4", ALIAS], [["P"], ["j"]]),
+    "preview-hidden": ("pv", ["-di"], [["P"], ["."], ["j"], ["."], ["j"]]),
+    "preview-hidden-dir": ("pv", ["-Hi"], [["P"], ["j"], ["j"], ["j"], ["."]]),
+    "preview-links": ("pv", [ALIAS, "-H"], [["P"], ["l"], ["j"], ["l"]]),
+    "preview-detail": ("pv", [ALIAS], [["P"], ["d"], ["j"], ["d"], ["C"], ["j"], ["C"]]),
+    "preview-filter": ("pv", [ALIAS], [["P"], ["/"], list("link"), ["j"], ["Esc"], ["/"], list("zzz"), ["Esc"]]),
+    "preview-select": ("pv", [ALIAS], [["P"], ["Space"], ["j"], ["Space"], ["a"], ["A"]]),
+    "preview-prompt": ("pv", [ALIAS], [["P"], ["j"], ["C-r"], list("abc"), ["Esc"], ["x"], ["n"], ["j"]]),
+    "preview-info": ("pv", ["-i"], [["P"], ["j"], ["j"], ["j"]]),
+    "preview-widths": ("pv", [ALIAS], [["P"], ["@60x24"], ["j"], ["@54x24"], ["@53x24"], ["@52x24"], ["@49x24"], ["@48x24"], ["@50x24"], ["@120x24"], ["@160x24"]]),
+    "preview-heights": ("pv", [ALIAS], [["P"], ["@90x10"], ["j"], ["@90x8"], ["@90x7"], ["@90x6"], ["@90x5"], ["@90x30"], ["@90x60"]]),
+    "preview-narrow-start": ("pv", [ALIAS], [["P"], ["j"], ["j"]], (50, 24)),
+    "preview-wide-start": ("pv", [ALIAS], [["P"], ["j"], ["j"], ["j"], ["j"]], (150, 30)),
+    "preview-empty-dir": ("pv", [ALIAS], [["P"], ["Enter"], ["Enter"], ["Left"]]),
+    "preview-nothing": ("odd", [ALIAS, "TREE/nothing"], [["P"], ["P"]]),
+    "preview-keys-fast": ("pv", [ALIAS], [["P"], ["j", "j", "j", "j"], ["k", "k"]], (140, 24)),
     "ops-trash": ("ops", [ALIAS], [["j"] * 5, ["x"], ["y"], ["x"], ["n"], ["x"], ["Esc"], ["j"], ["x"], ["Enter"]]),
     "ops-trash-last": ("ops", [ALIAS], [["G"], ["x"], ["y"], ["x"], ["y"]]),
     "ops-trash-dir": ("ops", [ALIAS], [["x"], ["y"], ["x"], ["y"]]),
@@ -397,7 +469,8 @@ def mask(rows):
     for row in rows[1:]:
         text = "".join(c if c else "\0" for c, _ in row)
         # and a tree made anew for each program has other inode numbers
-        for found in [*re.finditer(r"\b202[6-9]-\d\d-\d\d( \d\d:\d\d(:\d\d)?)?", text), *re.finditer(r"(?<= )\d+-\d{4,}(?= *$)", text)]:
+        for found in [*re.finditer(r"\b202[6-9]-\d\d-\d\d( \d\d:\d\d(:\d\d)?)?", text), *re.finditer(r"(?<= )\d+-\d{4,}(?= *$)", text),
+                      *re.finditer(r"(?<=Inode )\d+", text)]:
             for x in range(*found.span()):
                 row[x] = ("#", row[x][1])
     return rows

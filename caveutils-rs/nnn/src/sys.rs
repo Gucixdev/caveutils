@@ -36,6 +36,9 @@ unsafe extern "C" {
     fn time(out: *mut c_long) -> c_long;
     fn statvfs(path: *const c_char, out: *mut [u64; 32]) -> c_int;
     fn strerror(number: c_int) -> *const c_char;
+    // struct passwd and struct group both begin with the name
+    fn getpwuid(uid: u32) -> *const *const c_char;
+    fn getgrgid(gid: u32) -> *const *const c_char;
     fn strcasestr(text: *const c_char, part: *const c_char) -> *const c_char;
     fn towlower(c: u32) -> u32;
     fn regcomp(out: *mut [u64; 32], pattern: *const c_char, flags: c_int) -> c_int;
@@ -123,6 +126,26 @@ fn local(seconds: i64) -> Tm {
         localtime_r(&seconds, &mut tm);
     }
     tm
+}
+
+/// The name of a user, or of a group, as the system knows it.
+fn account(found: *const *const c_char) -> Option<String> {
+    // SAFETY: a result of getpwuid or getgrgid is null or points to a struct that starts with a pointer to the name,
+    // which is null or a C string, and nothing else calls them meanwhile.
+    unsafe {
+        let name = if found.is_null() { return None } else { *found };
+        (!name.is_null()).then(|| CStr::from_ptr(name).to_string_lossy().into_owned())
+    }
+}
+
+pub fn user_name(uid: u32) -> Option<String> {
+    // SAFETY: getpwuid takes a number.
+    account(unsafe { getpwuid(uid) })
+}
+
+pub fn group_name(gid: u32) -> Option<String> {
+    // SAFETY: getgrgid takes a number.
+    account(unsafe { getgrgid(gid) })
 }
 
 /// `2023-11-14 22:13`, with the seconds when asked for.

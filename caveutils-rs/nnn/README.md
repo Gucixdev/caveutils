@@ -36,15 +36,21 @@ empty one, run by `$SHELL -c` and waited for with `Enter`, with `%j` for once pe
 all of them at once; `o` or `^O` "open with": a command, then `g` or `Enter` for an application with a window, `c` for
 one on the terminal.
 
+The preview, `P`: a pane on the right half of the screen (at 49 columns or more; the pane needs 24). A text file shows
+its first 16 KiB, wrapped; a directory a tree (`NNN_TREE_DEPTH`, 1 to 16, 3 by default, at most 48 directories and 512
+names each, hidden files as the list shows them); a link its target; an empty file says so; any other file its size,
+mode, owner, times, `file` type and what `exiftool`/`identify`, `ffprobe`/`mediainfo`, `pdfinfo` or `bsdtar` report,
+kept until the file changes. While keys wait to be read, `[...]` is drawn instead, so holding `j` is not slowed down.
+
 `nnn/uitest` shows the same screens, selection files, exit codes, shell lines, opened files, what the started programs
 were given and, for the scenarios of file operations and commands, the same files and trash left behind, as the C
-version in its 171 scenarios.
+version in its 198 scenarios.
 
 ## What is not ported yet
 
 Not at all, by choice, the rarely used parts of the C version: copy and move under another
 name (`w`), editing the selection (`E`), batch rename (`R`), new files, the sort
-menu, contexts `1`-`8`, the preview (next), help, plugins, bookmarks, the question on opening an archive, the mouse, hints for
+menu, contexts `1`-`8`, help, plugins, bookmarks, the question on opening an archive, the mouse, hints for
 a held modifier, and the other options. The list does not refresh by itself: `^L`. A key of the C
 version that does nothing here says so; the hint bar already lists all of them.
 
@@ -62,5 +68,6 @@ version that does nothing here says so; the hint bar already lists all of them.
   `trash-put`), and only `2` and `3` are the built in one. Unset, `x` removes like `X`.
 - Rename does not have `Tab` (completing a name of the list) or the other editing keys of the C version beyond
   `^A ^E ^B ^F ^W ^K ^U ^L ^D`, `Backspace`, `Delete`, `Home` and `End`.
+- The preview has no `.npreview` plugin, and what a `r` run prints does not go to the pane.
 - On leaving, a selection file is removed only if this run wrote it; the C version removes whatever is there, also what
   another running `nnn` has picked.
