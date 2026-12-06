@@ -13,6 +13,7 @@ use crate::draw;
 use crate::items;
 use crate::keys::{Key, Code};
 use crate::opts::{Layout, Opts};
+use crate::pattern::Pattern;
 use crate::preview::{self, Preview};
 use crate::runner::{Job, Runner};
 use crate::width::text_width;
@@ -333,10 +334,10 @@ impl Ui {
 
             K::Up | K::UpMatch => self.up(1, true),
             K::Down | K::DownMatch => self.up(-1, true),
-            K::PageUp => self.up(self.page(), false),
-            K::PageDown => self.up(-self.page(), false),
-            K::HalfPageUp => self.up(self.half_page(), false),
-            K::HalfPageDown => self.up(-self.half_page(), false),
+            K::PageUp => self.paged(self.page(), 1),
+            K::PageDown => self.paged(self.page(), -1),
+            K::HalfPageUp => self.paged(self.half_page(), 1),
+            K::HalfPageDown => self.paged(self.half_page(), -1),
             K::OffsetUp => self.offset(1),
             K::OffsetDown => self.offset(-1),
             K::OffsetMiddle => self.top = self.current.saturating_sub(self.list.rows.saturating_sub(1) / 2),
@@ -517,6 +518,16 @@ impl Ui {
                 let show = !self.window_shown();
                 self.show_preview(show, window);
             }
+            K::ToggleWrap | K::ToggleWrapWord => {
+                use crate::opts::Wrap;
+                // the word toggle: wrapping by word, or both off if it was already by word
+                self.wrap = match (kind, self.wrap) {
+                    (K::ToggleWrap, Wrap::Off) => Wrap::Char,
+                    (K::ToggleWrap, _) => Wrap::Off,
+                    (_, Wrap::Word) => Wrap::Off,
+                    _ => Wrap::Word,
+                };
+            }
             K::TogglePreviewWrap | K::TogglePreviewWrapWord => {
                 if self.window_shown() {
                     self.change(|o| {
@@ -600,6 +611,65 @@ impl Ui {
 
     /* ---------------------------------------------------------------------------------------------------- the list */
 
+    /// A page up (1) or down (-1) by so many rows. With wrapping the pointer goes item by item and stops before the list
+    /// would be scrolled further than one screen of the items, as the original does it.
+    fn paged(&mut self, rows_to_move: isize, dir: isize) {
+        if !self.spans() {
+            return self.up(dir * rows_to_move, false);
+        }
+        let rows = self.list.rows;
+        let found = self.matches.found;
+        if found == 0 || rows == 0 {
+            return;
+        }
+        let opts = self.opts.clone();
+        let pattern = Pattern::new(&opts, &self.matches.query);
+        let direction = if self.opts.layout == Layout::Default { dir } else { -dir };
+        let lines = |ui: &mut Ui, p: usize| draw::wrapped_height(ui, &pattern, p).min(rows);
+        let (mut max_offset, mut min_offset, mut sum) = (self.top, self.top as isize, 0);
+        if direction > 0 {
+            while max_offset < found {
+                sum += lines(self, max_offset);
+                if sum >= rows {
+                    break;
+                }
+                max_offset += 1;
+            }
+        } else {
+            while min_offset >= 0 && (min_offset as usize) < found {
+                sum += lines(self, min_offset as usize);
+                if sum >= rows {
+                    if sum > rows {
+                        min_offset += 1;
+                    }
+                    break;
+                }
+                min_offset -= 1;
+            }
+        }
+        for i in 0..rows_to_move.max(1) {
+            let (cy, top) = (self.current, self.top);
+            self.current = self.current.saturating_add_signed(direction).min(found - 1);
+            self.constrain(&pattern);
+            if cy == self.current {
+                break;
+            }
+            if i > 0 && (direction > 0 && self.top > max_offset || direction < 0 && (self.top as isize) < min_offset) {
+                (self.current, self.top) = (cy, top);
+                break;
+            }
+        }
+    }
+
+    /// Scrolls the list the least that shows the pointer with its lines of margin, the items being wrapped.
+    fn constrain(&mut self, pattern: &Pattern) {
+        let (rows, found, scroll_off, current, top) = (self.list.rows, self.matches.found, self.opts.scroll_off, self.current, self.top);
+        let mut heights = std::collections::HashMap::new();
+        self.top = draw::scrolled_lines(top, current, rows, found, scroll_off, &mut |p| {
+            *heights.entry(p).or_insert_with(|| draw::wrapped_height(self, pattern, p))
+        });
+    }
+
     fn half_page(&self) -> isize {
         (self.list.rows / 2).max(1) as isize
     }
@@ -611,7 +681,15 @@ impl Ui {
         let (rows, found) = (self.list.rows, self.matches.found);
         let wanted = self.top as isize + by;
         let top = wanted.clamp(0, found as isize) as usize;
-        if draw::scrolled(top, self.current, rows, found, self.opts.scroll_off) as isize != wanted {
+        let settled = if !self.spans() {
+            draw::scrolled(top, self.current, rows, found, self.opts.scroll_off)
+        } else {
+            let (current, scroll_off) = (self.current, self.opts.scroll_off);
+            let opts = self.opts.clone();
+            let pattern = Pattern::new(&opts, &self.matches.query);
+            draw::scrolled_lines(top, current, rows, found, scroll_off, &mut |p| draw::wrapped_height(self, &pattern, p))
+        };
+        if settled as isize != wanted {
             self.current = self.current.saturating_add_signed(by).min(found.saturating_sub(1));
         }
         self.top = top;

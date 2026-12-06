@@ -2,11 +2,12 @@
 //! drawn by `preview`.
 
 use crate::ansi::{self, Span};
-use crate::opts::{Info, Layout, Opts};
+use crate::opts::{Info, Layout, Opts, Wrap};
 use crate::pattern::{Pattern, Work};
 use crate::screen::Screen;
 use crate::theme::{BOLD, DIM, Slot, Style, Theme};
 use crate::ui::Ui;
+use std::collections::HashMap;
 use crate::width::{text_width, width};
 use crate::frame;
 use crate::window::{self, Placed, Position, Rect};
@@ -20,10 +21,22 @@ pub struct ListArea {
 }
 
 impl ListArea {
-    /// The place in the results that is shown at a row.
-    pub fn place(&self, row: usize, top: usize) -> Option<usize> {
+    /// The place in the results that is shown at a row; `lines` are the rows of the items shown, from the top place, when
+    /// they are more than one each.
+    pub fn place(&self, row: usize, top: usize, lines: &[usize]) -> Option<usize> {
         let n = row.checked_sub(self.y).filter(|&n| n < self.rows)?;
-        Some(top + if self.bottom_up { self.rows - 1 - n } else { n })
+        let from_base = if self.bottom_up { self.rows - 1 - n } else { n };
+        if lines.is_empty() {
+            return Some(top + from_base);
+        }
+        let mut used = 0;
+        for (k, h) in lines.iter().enumerate() {
+            used += h;
+            if from_base < used {
+                return Some(top + k);
+            }
+        }
+        None
     }
 
     fn row(&self, n: usize) -> usize {
@@ -148,6 +161,8 @@ struct Glyph {
     ch: char,
     columns: usize,
     style: Style,
+    /// Whether the query matched here.
+    hit: bool,
 }
 
 /// Turns a text into styled characters: colours from escape codes, matched characters, tabs. Returns the columns of all
@@ -164,7 +179,8 @@ fn glyphs(text: &[u8], spans: &[Span], matched: &[usize], base: Style, hl: Style
         if let Some(s) = spans.get(span).filter(|s| s.start <= at) {
             style = style.under(s.style);
         }
-        if matched.get(next) == Some(&index) {
+        let hit = matched.get(next) == Some(&index);
+        if hit {
             style = style.under(hl);
             next += 1;
         }
@@ -173,11 +189,13 @@ fn glyphs(text: &[u8], spans: &[Span], matched: &[usize], base: Style, hl: Style
         }
         if c == '\t' {
             let n = tabstop - columns % tabstop;
-            out.extend(std::iter::repeat_n(Glyph { ch: ' ', columns: 1, style }, n));
+            out.extend(std::iter::repeat_n(Glyph { ch: ' ', columns: 1, style, hit }, n));
             columns += n;
+        } else if c == '\n' {
+            out.push(Glyph { ch: '\n', columns: 0, style, hit });
         } else if !c.is_control() {
             let w = width(c);
-            out.push(Glyph { ch: c, columns: w, style });
+            out.push(Glyph { ch: c, columns: w, style, hit });
             columns += w;
         }
         at += bytes;
@@ -207,7 +225,10 @@ fn line(screen: &mut Screen, x: usize, y: usize, room: usize, glyphs: &[Glyph], 
     if total > room {
         let mark = text_width(cut.ellipsis).min(room);
         let offset = if cut.want + mark > room {
-            (cut.want + cut.margin).saturating_sub(room).min(total - room)
+            // the text ends `margin` columns after the match, and the ellipsis on the right is beyond that
+            let margin = cut.margin.min((room / 2).saturating_sub(text_width(cut.ellipsis).min(room / 2)));
+            let stop = (cut.want + margin).saturating_sub(1);
+            (stop + if stop < total { mark } else { 0 }).saturating_sub(room).min(total - room)
         } else if cut.keep_right {
             total - room
         } else {
@@ -400,7 +421,7 @@ pub fn draw(ui: &mut Ui) -> Option<(usize, usize)> {
 fn heading(ui: &mut Ui, look: &Look, y: usize, style: Style, text: &[u8], spans: &[Span]) {
     let mut cells = Vec::new();
     let (total, _) = glyphs(text, spans, &[], style, style, ui.opts.tabstop, usize::MAX, &mut cells);
-    let room = ui.screen.width.saturating_sub(look.indent + 1);
+    let room = ui.screen.width.saturating_sub(look.indent + usize::from(!ui.opts.list_scrollbar().is_empty()));
     let cut = Cut { ellipsis: &look.ellipsis, want: 0, keep_right: false, margin: 0, style };
     line(&mut ui.screen, look.indent, y, room, &cells, total, &cut);
 }
@@ -423,16 +444,61 @@ pub fn scrolled(top: usize, current: usize, rows: usize, found: usize, scroll_of
     top
 }
 
+/// What stands left of an item on a row: the pointer or the gutter, the marker, and the ground of the current line.
+#[allow(clippy::too_many_arguments)]
+fn decorate(ui: &mut Ui, look: &Look, row: usize, current: bool, marker: Option<&str>, base: Style, room: usize) {
+    let opts = ui.opts.clone();
+    let theme = look.theme;
+    let width = ui.screen.width;
+    let ground = if current { base.bg } else { look.plain.bg };
+    let sign = |slot: Slot| {
+        let s = theme[slot];
+        Style::new(if s.fg >= 0 { s.fg } else { look.plain.fg }, ground, s.attr)
+    };
+    if current {
+        ui.screen.text(0, row, &look.pointer, sign(Slot::Pointer), width);
+    } else if !opts.unicode && opts.gutter.is_none() && theme[Slot::Gutter].fg >= 0 {
+        // without the half block the gutter is a blank on a ground of its colour
+        let ground = Style::new(look.plain.fg, theme[Slot::Gutter].fg, 0);
+        ui.screen.fill(0, row, look.pointer_width, ground);
+    } else {
+        ui.screen.text(0, row, &look.gutter, look.of(Slot::Gutter), look.pointer_width);
+    }
+    let marker_width = look.indent - look.pointer_width;
+    if let Some(marker) = marker {
+        ui.screen.text(look.pointer_width, row, marker, sign(Slot::Marker), marker_width);
+    } else if current {
+        ui.screen.fill(look.pointer_width, row, marker_width, look.plain.on(ground));
+    }
+    if current && opts.highlight_line {
+        ui.screen.fill(look.indent, row, room, base);
+    }
+}
+
+/// The styles of an item: its own and the one of what matched.
+fn item_styles(selected: bool, look: &Look, current: bool) -> (Style, Style) {
+    let theme = look.theme;
+    if current {
+        let c = theme[Slot::Current];
+        (look.plain.under(c), theme[Slot::CurrentMatch])
+    } else {
+        (if selected { look.plain.under(theme[Slot::Selected]) } else { look.plain }, theme[Slot::Match])
+    }
+}
+
 fn list(ui: &mut Ui, look: &Look, pattern: &Pattern, y: usize, rows: usize) {
     let opts = ui.opts.clone();
     ui.list = ListArea { y, rows, bottom_up: opts.layout == Layout::Default };
     let found = ui.matches.found;
+    if ui.spans() {
+        return wrapped_list(ui, look, pattern, rows);
+    }
+    ui.lines.clear();
     ui.top = scrolled(ui.top, ui.current, rows, found, opts.scroll_off);
 
     let width = ui.screen.width;
     // the last column is left for the scrollbar
-    let room = width.saturating_sub(look.indent + 1);
-    let theme = look.theme;
+    let room = width.saturating_sub(look.indent + usize::from(!opts.list_scrollbar().is_empty()));
     let (mut work, mut shown, mut matched, mut cells) = (Work::default(), Vec::new(), Vec::new(), Vec::new());
     for n in 0..rows.min(found - ui.top) {
         let row = ui.list.row(n);
@@ -441,42 +507,13 @@ fn list(ui: &mut Ui, look: &Look, pattern: &Pattern, y: usize, rows: usize) {
         let spans = pattern.display(text, &mut shown);
         let current = place == ui.current;
         let selected = ui.selected.contains_key(&id);
-
-        let (base, hl) = if current {
-            let c = theme[Slot::Current];
-            let base = look.plain.under(c);
-            (base, theme[Slot::CurrentMatch])
-        } else {
-            let base = if selected { look.plain.under(theme[Slot::Selected]) } else { look.plain };
-            (base, theme[Slot::Match])
-        };
-        let ground = if current { base.bg } else { look.plain.bg };
-        let sign = |slot: Slot| {
-            let s = theme[slot];
-            Style::new(if s.fg >= 0 { s.fg } else { look.plain.fg }, ground, s.attr)
-        };
-        if current {
-            ui.screen.text(0, row, &look.pointer, sign(Slot::Pointer), width);
-        } else if !opts.unicode && opts.gutter.is_none() && theme[Slot::Gutter].fg >= 0 {
-            // without the half block the gutter is a blank on a ground of its colour
-            let ground = Style::new(look.plain.fg, theme[Slot::Gutter].fg, 0);
-            ui.screen.fill(0, row, look.pointer_width, ground);
-        } else {
-            ui.screen.text(0, row, &look.gutter, look.of(Slot::Gutter), look.pointer_width);
-        }
-        let marker_width = look.indent - look.pointer_width;
-        if selected {
-            ui.screen.text(look.pointer_width, row, &look.marker, sign(Slot::Marker), marker_width);
-        } else if current {
-            ui.screen.fill(look.pointer_width, row, marker_width, look.plain.on(ground));
-        }
-        if current && opts.highlight_line {
-            ui.screen.fill(look.indent, row, room, base);
-        }
+        let (base, hl) = item_styles(selected, look, current);
+        decorate(ui, look, row, current, selected.then_some(look.marker.as_str()), base, room);
 
         let last = pattern.positions(&shown, &mut work, &mut matched);
         let mark = if matched.is_empty() { usize::MAX } else { last };
-        let (total, end) = glyphs(&shown, &spans, &matched, base, hl, opts.tabstop, mark, &mut cells);
+        let (mut total, end) = glyphs(&shown, &spans, &matched, base, hl, opts.tabstop, mark, &mut cells);
+        total += flatten(&mut cells);
         let want = if opts.hscroll && !matched.is_empty() { end + 1 } else { 0 };
         let cut = Cut { ellipsis: &look.ellipsis, want, keep_right: opts.keep_right, margin: opts.hscroll_off, style: base };
         line(&mut ui.screen, look.indent, row, room, &cells, total, &cut);
@@ -488,6 +525,246 @@ fn list(ui: &mut Ui, look: &Look, pattern: &Pattern, y: usize, rows: usize) {
         let at = (rows - thumb) * ui.top / (found - rows);
         for n in at..at + thumb {
             ui.screen.text(width.saturating_sub(1), ui.list.row(n), &bar, look.of(Slot::Scrollbar), 1);
+        }
+    }
+}
+
+/// Shows each newline of an item as `␊`, on one row; returns the columns that added.
+fn flatten(cells: &mut [Glyph]) -> usize {
+    let mut added = 0;
+    for g in cells.iter_mut().filter(|g| g.ch == '\n') {
+        (g.ch, g.columns) = ('␊', 1);
+        g.style.attr |= DIM;
+        added += 1;
+    }
+    added
+}
+
+/// An item cut into the rows it is shown on, ranges of glyphs and whether the row goes on from the one before: the first
+/// row has `first` columns, a row that goes on `rest`. A newline starts a row of its own.
+fn cut_lines(cells: &[Glyph], first: usize, rest: usize, word: bool) -> Vec<(usize, usize, bool)> {
+    let mut lines = Vec::new();
+    let (mut start, mut used, mut limit, mut soft) = (0usize, 0usize, first.max(1), false);
+    // the last blank of the line being made, and the columns before it
+    let mut blank: Option<(usize, usize)> = None;
+    let mut i = 0;
+    while i < cells.len() {
+        let g = cells[i];
+        if g.ch == '\n' {
+            lines.push((start, i, soft));
+            (start, used, limit, soft, blank) = (i + 1, 0, first.max(1), false, None);
+            i += 1;
+            continue;
+        }
+        if used.saturating_add(g.columns) > limit && i > start {
+            if let Some((at, before)) = blank.filter(|_| word) {
+                // the line breaks after the blank, which stays at its end
+                lines.push((start, at + 1, soft));
+                start = at + 1;
+                used -= before + cells[at].columns;
+            } else {
+                lines.push((start, i, soft));
+                start = i;
+                used = 0;
+            }
+            (blank, limit, soft) = (None, rest.max(1), true);
+            if i < start {
+                i = start;
+                continue;
+            }
+            if used.saturating_add(g.columns) > limit && i > start {
+                continue;
+            }
+        }
+        if word && (g.ch == ' ' || g.ch == '\t') {
+            blank = Some((i, used));
+        }
+        used += g.columns;
+        i += 1;
+    }
+    lines.push((start, cells.len(), soft));
+    lines
+}
+
+/// The rows of an item, by its newlines and, with `--wrap`, by the width.
+fn split_item(ui: &Ui, look: &Look, cells: &mut [Glyph], sign: usize) -> Vec<(usize, usize, bool)> {
+    if !ui.opts.multi_line {
+        flatten(cells);
+    }
+    let room = ui.screen.width.saturating_sub(look.indent + usize::from(!ui.opts.list_scrollbar().is_empty()));
+    if ui.wrap == Wrap::Off {
+        cut_lines(cells, usize::MAX, usize::MAX, false)
+    } else {
+        cut_lines(cells, room, room.saturating_sub(sign), ui.wrap == Wrap::Word)
+    }
+}
+
+/// The lines an item takes where it is wrapped.
+struct Wrapped {
+    id: usize,
+    cells: Vec<Glyph>,
+    lines: Vec<(usize, usize, bool)>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wrap_item(ui: &mut Ui, look: &Look, pattern: &Pattern, place: usize, sign: usize, work: &mut Work, shown: &mut Vec<u8>, matched: &mut Vec<usize>) -> Option<Wrapped> {
+    let opts = ui.opts.clone();
+    let (id, text) = ui.matches.get(place)?;
+    let spans = pattern.display(text, shown);
+    let current = place == ui.current;
+    let (base, hl) = item_styles(ui.selected.contains_key(&id), look, current);
+    let last = pattern.positions(shown, work, matched);
+    let mark = if matched.is_empty() { usize::MAX } else { last };
+    let mut cells = Vec::new();
+    glyphs(shown, &spans, matched, base, hl, opts.tabstop, mark, &mut cells);
+    let lines = split_item(ui, look, &mut cells, sign);
+    Some(Wrapped { id, cells, lines })
+}
+
+/// How many rows the item at a place takes under the wrapping of the last picture.
+pub fn wrapped_height(ui: &mut Ui, pattern: &Pattern, place: usize) -> usize {
+    let (first, rest) = ui.wrap_caps;
+    let Some((_, text)) = ui.matches.get(place) else { return 1 };
+    let mut shown = Vec::new();
+    let spans = pattern.display(text, &mut shown);
+    let mut cells = Vec::new();
+    let plain = Style::new(-1, -1, 0);
+    glyphs(&shown, &spans, &[], plain, plain, ui.opts.tabstop, usize::MAX, &mut cells);
+    if !ui.opts.multi_line {
+        flatten(&mut cells);
+    }
+    if ui.wrap == Wrap::Off {
+        return cut_lines(&cells, usize::MAX, usize::MAX, false).len();
+    }
+    cut_lines(&cells, first, rest, ui.wrap == Wrap::Word).len()
+}
+
+/// The first place shown, so that the current item is whole in view with `scroll_off` lines beyond it on either side
+/// where there are items for them. `height` is the lines of an item.
+pub fn scrolled_lines(top: usize, current: usize, rows: usize, found: usize, scroll_off: usize, height: &mut dyn FnMut(usize) -> usize) -> usize {
+    if found == 0 {
+        return 0;
+    }
+    let off = scroll_off.min(rows / 2);
+    let mut top = top.min(current);
+    // the lowest first place that still shows the current item whole
+    let mut least = current;
+    let mut used = height(current);
+    while least > 0 && used + height(least - 1) <= rows {
+        least -= 1;
+        used += height(least);
+    }
+    top = top.max(least);
+    // how many lines of items there are beyond the current one, up to `off`
+    let (mut beyond, mut at) = (0, current + 1);
+    while beyond < off && at < found {
+        beyond += height(at);
+        at += 1;
+    }
+    let need = off.min(beyond);
+    let lines_of = |top: usize, height: &mut dyn FnMut(usize) -> usize| (top..=current).map(|p| height(p)).sum::<usize>();
+    let before = |top: usize, height: &mut dyn FnMut(usize) -> usize| (top..current).map(|p| height(p)).sum::<usize>();
+    while top > least && before(top, height) < off && rows.saturating_sub(lines_of(top, height)) >= need {
+        top -= 1;
+    }
+    while top < current && rows.saturating_sub(lines_of(top, height)) < need && before(top, height) >= off {
+        top += 1;
+    }
+    top
+}
+
+fn room_for(look: &Look, width: usize, opts: &Opts) -> usize {
+    width.saturating_sub(look.indent + usize::from(!opts.list_scrollbar().is_empty()))
+}
+
+fn wrapped_list(ui: &mut Ui, look: &Look, pattern: &Pattern, rows: usize) {
+    let opts = ui.opts.clone();
+    let found = ui.matches.found;
+    let width = ui.screen.width;
+    let reserve = usize::from(!opts.list_scrollbar().is_empty());
+    let room = width.saturating_sub(look.indent + reserve);
+    let sign_text = opts.wrap_sign.clone().unwrap_or_else(|| if opts.unicode { "↳ " } else { "> " }.into());
+    let sign = text_width(&sign_text);
+    ui.wrap_caps = (room_for(look, width, &opts), room_for(look, width, &opts).saturating_sub(sign));
+    let multi = {
+        let given = opts.marker_multi_line.clone().unwrap_or_else(|| if opts.unicode { "╻┃╹" } else { ".|'" }.into());
+        let parts: Vec<String> = given.chars().map(String::from).collect();
+        (parts.len() == 3).then_some(parts)
+    };
+    let (mut work, mut shown, mut matched) = (Work::default(), Vec::new(), Vec::new());
+    let mut heights: HashMap<usize, usize> = HashMap::new();
+    let (start, current) = (ui.top, ui.current);
+    let top = scrolled_lines(start, current, rows, found, opts.scroll_off, &mut |place| {
+        *heights.entry(place).or_insert_with(|| {
+            wrap_item(ui, look, pattern, place, sign, &mut Work::default(), &mut Vec::new(), &mut Vec::new()).map_or(1, |w| w.lines.len())
+        })
+    });
+    ui.top = top;
+    ui.lines.clear();
+    // from the base of the list outwards
+    let mut used = 0;
+    let mut place = top;
+    while used < rows && place < found {
+        let Some(item) = wrap_item(ui, look, pattern, place, sign, &mut work, &mut shown, &mut matched) else { break };
+        let h = item.lines.len();
+        ui.lines.push(h);
+        let current = place == ui.current;
+        let selected = ui.selected.contains_key(&item.id);
+        let (base, _) = item_styles(selected, look, current);
+        for (k, &(from, to, soft)) in item.lines.iter().enumerate() {
+            // the rows past the far edge are not drawn: the first lines in a list that grows upwards, the last otherwise
+            let n = if ui.list.bottom_up && !(used == 0 && h > rows) { used + (h - 1 - k) } else if ui.list.bottom_up { rows - 1 - k.min(rows) } else { used + k };
+            if n >= rows || (used == 0 && h > rows && k >= rows) {
+                continue;
+            }
+            let row = ui.list.row(n);
+            let marker = selected.then(|| match (h, &multi) {
+                (1, _) | (_, None) => look.marker.as_str(),
+                (_, Some(m)) => if k == 0 { m[0].as_str() } else if k == h - 1 { m[2].as_str() } else { m[1].as_str() },
+            });
+            decorate(ui, look, row, current, marker, base, room);
+            let mut x = look.indent;
+            if soft {
+                x += ui.screen.text(x, row, &sign_text, Style { attr: base.attr | DIM, ..base }, sign);
+            }
+            let mut part = item.cells[from..to].to_vec();
+            // where the end of an item is cut off, a newline that goes on is shown
+            let tail_cut = if ui.list.bottom_up { used == 0 && h > rows && k + 1 == rows } else { used + k + 1 == rows && k + 1 < h };
+            if tail_cut && !item.lines[k + 1].2 {
+                part.push(Glyph { ch: '␊', columns: 1, style: Style { attr: base.attr | DIM, ..base }, hit: false });
+            }
+            let part = &part[..];
+            let total = part.iter().map(|g| g.columns).sum();
+            // each row is scrolled to its own last match
+            let want = match part.iter().rposition(|g| g.hit) {
+                Some(at) if opts.hscroll && ui.wrap == Wrap::Off => part[..=at].iter().map(|g| g.columns).sum::<usize>() + 1,
+                _ => 0,
+            };
+            let cut = Cut { ellipsis: &look.ellipsis, want, keep_right: opts.keep_right, margin: opts.hscroll_off, style: base };
+            line(&mut ui.screen, x, row, room.saturating_sub(x - look.indent), part, total, &cut);
+        }
+        used += h;
+        place += 1;
+    }
+    ui.lines.truncate(place - top);
+    let bar = opts.list_scrollbar();
+    if !bar.is_empty() {
+        // the lines an item takes are averaged over the items from the first one shown, as many as there are rows
+        let from = top.min(found.saturating_sub(rows));
+        let count = rows.min(found - from);
+        let mut sum = 0;
+        for p in from..from + count {
+            sum += *heights.entry(p).or_insert_with(|| {
+                wrap_item(ui, look, pattern, p, sign, &mut Work::default(), &mut Vec::new(), &mut Vec::new()).map_or(1, |w| w.lines.len())
+            });
+        }
+        let per = (sum / count.max(1)).max(1);
+        if found * per > rows {
+            let length = (rows * rows / (found * per)).max(1);
+            let start = if found == rows { 0 } else { (rows - length).min((rows * per).saturating_sub(length) * top / (found * per - rows)) };
+            for n in start..start + length {
+                ui.screen.text(width.saturating_sub(1), ui.list.row(n), &bar, look.of(Slot::Scrollbar), 1);
+            }
         }
     }
 }

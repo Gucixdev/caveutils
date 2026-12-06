@@ -145,6 +145,14 @@ pub struct Opts {
     pub colors: Vec<String>,
     pub no_color: bool,
     pub highlight_line: bool,
+    /// `--wrap`: long items go on over several lines.
+    pub wrap: Wrap,
+    /// `--wrap-sign` and `--preview-wrap-sign`: what starts the lines after the first.
+    pub wrap_sign: Option<String>,
+    pub preview_wrap_sign: Option<String>,
+    /// `--no-multi-line` turns it off: an item of several lines is shown as one.
+    pub multi_line: bool,
+    pub marker_multi_line: Option<String>,
     pub unicode: bool,
     pub bold: bool,
     pub ghost: String,
@@ -185,7 +193,7 @@ const HELP: &str = "usage: fzf [options] < candidates
 Search:    -x -e -i +i --smart-case --literal --scheme --algo -n/--nth --with-nth -d/--delimiter --tac +s/--no-sort
            --tiebreak
 Interface: -q/--query -1/--select-1 -0/--exit-0 --sync -m/--multi[=N] --cycle --no-mouse --expect --layout --reverse
-           --height --min-height --info --inline-info --prompt --pointer --marker --gutter --ellipsis --ghost
+           --height --min-height --info --inline-info --prompt --pointer --marker --marker-multi-line --gutter --ellipsis --ghost
            --separator --scrollbar --header --header-lines --header-first --footer --footer-border=line|none --no-input
            --color --no-color --highlight-line --no-bold --no-unicode --tabstop --keep-right --no-hscroll --hscroll-off
            --scroll-off --disabled
@@ -205,6 +213,14 @@ enum Arg {
     Maybe,
 }
 
+/// How long items are shown.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Wrap {
+    Off,
+    Char,
+    Word,
+}
+
 /// Options of the interface: known, so that a command line or `FZF_DEFAULT_OPTS` written for fzf is not refused.
 const INTERFACE: &[(&str, char, Arg)] = &[
     ("accept-nth", '\0', Arg::One), ("disabled", '\0', Arg::None), ("track", '\0', Arg::None), ("id-nth", '\0', Arg::One),
@@ -216,9 +232,10 @@ const INTERFACE: &[(&str, char, Arg)] = &[
     ("border-label-pos", '\0', Arg::One), ("list-border", '\0', Arg::Maybe), ("input-border", '\0', Arg::Maybe),
     ("header-border", '\0', Arg::Maybe), ("footer-border", '\0', Arg::Maybe), ("margin", '\0', Arg::One),
     ("padding", '\0', Arg::One), ("info", '\0', Arg::One), ("inline-info", '\0', Arg::None), ("prompt", '\0', Arg::One),
-    ("pointer", '\0', Arg::One), ("marker", '\0', Arg::One), ("ellipsis", '\0', Arg::One), ("header", '\0', Arg::One),
+    ("pointer", '\0', Arg::One), ("marker", '\0', Arg::One), ("marker-multi-line", '\0', Arg::One), ("ellipsis", '\0', Arg::One), ("header", '\0', Arg::One),
     ("header-lines", '\0', Arg::One), ("header-first", '\0', Arg::None), ("footer", '\0', Arg::One), ("no-input", '\0', Arg::None),
-    ("color", '\0', Arg::One), ("black", '\0', Arg::None), ("highlight-line", '\0', Arg::None), ("wrap", '\0', Arg::None),
+    ("color", '\0', Arg::One), ("black", '\0', Arg::None), ("highlight-line", '\0', Arg::None), ("wrap", '\0', Arg::Maybe), ("wrap-word", '\0', Arg::None),
+    ("wrap-sign", '\0', Arg::One), ("preview-wrap-sign", '\0', Arg::One), ("multi-line", '\0', Arg::None),
     ("gap", '\0', Arg::Maybe), ("history", '\0', Arg::One), ("history-size", '\0', Arg::One), ("preview", '\0', Arg::One),
     ("preview-window", '\0', Arg::One), ("preview-label", '\0', Arg::One), ("preview-border", '\0', Arg::Maybe), ("bind", '\0', Arg::One), ("hints", '\0', Arg::Maybe),
     ("unicode", '\0', Arg::None), ("listen", '\0', Arg::Maybe), ("with-shell", '\0', Arg::One), ("bold", '\0', Arg::None),
@@ -366,6 +383,11 @@ impl Opts {
             keymap: Keymap::new(),
             start_reload: None,
             toggle_sort: false,
+            wrap: Wrap::Off,
+            wrap_sign: None,
+            preview_wrap_sign: None,
+            multi_line: true,
+            marker_multi_line: None,
             disabled: false,
             tabstop: 8,
             multi: 0,
@@ -539,6 +561,7 @@ impl Opts {
             "prompt" => self.prompt = text.into_owned(),
             "pointer" => self.pointer = Some(text.into_owned()),
             "marker" => self.marker = Some(text.into_owned()),
+            "marker-multi-line" => self.marker_multi_line = Some(text.into_owned()),
             "gutter" => self.gutter = Some(text.into_owned()),
             "ellipsis" => self.ellipsis = Some(text.into_owned()),
             "ghost" => self.ghost = if negated { String::new() } else { text.into_owned() },
@@ -588,7 +611,18 @@ impl Opts {
             "with-shell" => self.with_shell = (!negated && !value.is_empty()).then(|| text.into_owned()),
             "track" => self.refuse("track", !negated),
             "id-nth" => self.refuse("id-nth", !negated),
-            "wrap" => self.refuse("wrap", !negated),
+            "wrap" => {
+                self.wrap = match (negated, &*text) {
+                    (true, _) => Wrap::Off,
+                    (false, "" | "char") => Wrap::Char,
+                    (false, "word") => Wrap::Word,
+                    (false, other) => return Err(format!("invalid wrap mode: {other} (expected: char / word)")),
+                }
+            }
+            "wrap-word" => self.wrap = if negated { Wrap::Off } else { Wrap::Word },
+            "wrap-sign" => self.wrap_sign = Some(text.clone().into_owned()),
+            "preview-wrap-sign" => self.preview_wrap_sign = Some(text.clone().into_owned()),
+            "multi-line" => self.multi_line = !negated,
             "gap" => self.refuse("gap", !negated),
             "history" => self.refuse("history", !negated),
             "hints" => self.refuse("hints", !negated),

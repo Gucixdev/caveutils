@@ -215,12 +215,12 @@ struct Look<'a> {
     theme: &'a Theme,
     tabstop: usize,
     base: Style,
-    sign: &'static str,
+    sign: String,
 }
 
 impl<'a> Look<'a> {
     fn new(window: &'a PreviewWindow, opts: &Opts, theme: &'a Theme) -> Look<'a> {
-        let sign = if opts.unicode { "↳ " } else { "> " };
+        let sign = opts.preview_wrap_sign.clone().or_else(|| opts.wrap_sign.clone()).unwrap_or_else(|| if opts.unicode { "↳ " } else { "> " }.into());
         Look { window, theme, tabstop: opts.tabstop, base: theme[Slot::Preview], sign }
     }
 
@@ -241,7 +241,7 @@ impl<'a> Look<'a> {
 
     /// The rows a line of output takes when it is wrapped.
     fn rows(&self, line: &[u8], room: usize) -> usize {
-        let sign = text_width(self.sign);
+        let sign = text_width(&self.sign);
         let length = |part: &[u8], from: usize| {
             let mut at = from;
             expand(&printable(&ansi::strip(part)), &mut at, self.tabstop);
@@ -434,8 +434,8 @@ impl Preview {
                 while let [b'\r', rest @ ..] = text {
                     text = rest;
                 }
-                let parts = if look.window.wrap_word { words(text, area.width, text_width(look.sign), look.tabstop) } else { vec![text] };
-                let wrap = look.window.wrap.then(|| (look.sign, look.dim()));
+                let parts = if look.window.wrap_word { words(text, area.width, text_width(&look.sign), look.tabstop) } else { vec![text] };
+                let wrap = look.window.wrap.then(|| (look.sign.as_str(), look.dim()));
                 let mut ground = None;
                 let mut fill = Fill::Continue;
                 for (n, part) in parts.into_iter().enumerate() {
@@ -444,7 +444,7 @@ impl Preview {
                             *filled = true;
                             break 'lines;
                         }
-                        pen.sign(look.sign, look.dim());
+                        pen.sign(&look.sign, look.dim());
                         fill = Fill::Continue;
                     }
                     let mut at = pen.x;
@@ -458,7 +458,7 @@ impl Preview {
                             None => {
                                 let mut chars = printable(&part[i..end]);
                                 if !chars.is_empty() && fill == Fill::NextLine {
-                                    pen.sign(look.sign, look.dim());
+                                    pen.sign(&look.sign, look.dim());
                                     fill = Fill::Continue;
                                     at = pen.x;
                                 }

@@ -34,6 +34,10 @@ MANY = "".join(f"item {i} of the list\n" for i in range(1, 201))
 PATHS = "src/components/menu.rs\nsrc/components/launcher.rs\nsrc/input.rs\nCargo.toml\ndocs/README.md\n"
 LONG = ("x" * 30 + " needle " + "y" * 90 + "\n" + "short\n" + "z" * 120 + " end\n"
         + "a\tb\tc\ttabbed\n" + "中文字符测试 wide " * 8 + "\n")
+GREEK = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu"
+WRAPPY = "".join(f"item{i}: {GREEK} {i}\n" for i in range(14))
+WRAPMIX = "".join(f"item{i}: " + "word " * (14 if i % 2 else 2) + "end\n" for i in range(40))
+LINES = "".join(f"line one {i}\n{GREEK} {i}\n\nthird {i}\n\0" for i in range(4))
 TABLE = "name size owner\nalpha 10 root\nbeta 200 user\ngamma 3 root\n"
 COLOR = ("\x1b[31mred\x1b[0m apple\n\x1b[1;32mgreen\x1b[m banana\n"
          "\x1b[38;5;208morange\x1b[39m cherry\n\x1b[4;38;2;10;200;255mblue\x1b[0m plum\n")
@@ -443,6 +447,50 @@ S = {
     "border-fit": (FRUIT, ["--border", "--height=~100%"], [[]]),
     "border-pct-margin": (FRUIT, ["--border", "--margin=1", "--padding=1", "--height=40%"], [[]]),
     "frame-shrink2": (FRUIT, ["--border", "--margin=2", "--padding=2,3"], [["@30x9"], ["@30x8"], ["@30x7"], ["@30x6"], ["@30x5"], ["@30x4"], ["@16x8"], ["@12x8"], ["@10x8"], ["@8x8"], ["@6x8"]]),
+    "wrap": (WRAPPY, ["--wrap"], [["Up"]] * 6 + [["Down"]] * 3, (40, 16)),
+    "wrap-word": (WRAPPY, ["--wrap=word"], [["Up"]] * 3, (40, 16)),
+    "wrap-word-flag": (WRAPPY, ["--wrap-word"], [["Up"]] * 2, (40, 16)),
+    "wrap-sign": (WRAPPY, ["--wrap", "--wrap-sign=+ "], [["Up"]] * 2, (40, 14)),
+    "wrap-ascii": (WRAPPY, ["--wrap", "--no-unicode"], [["Up"]] * 2, (40, 14)),
+    "wrap-reverse": (WRAPPY, ["--wrap", "--layout=reverse"], [["Down"]] * 3, (40, 16)),
+    "wrap-reverse-list": (WRAPPY, ["--wrap", "--layout=reverse-list"], [["Down"]] * 3, (40, 16)),
+    "wrap-toggle": (WRAPPY, [], [["C-/"], ["Up"], ["C-/"], ["Up"]], (40, 14)),
+    "wrap-toggle-word": (WRAPPY, ["--bind=ctrl-w:toggle-wrap-word,ctrl-x:toggle-wrap"], [["C-w"], ["Up"], ["C-x"], ["C-x"]], (40, 14)),
+    "wrap-multi": (WRAPPY, ["--wrap", "--multi"], [["Tab"], ["Up"], ["Tab"], ["Up"]], (40, 14)),
+    "wrap-multi-ascii": (WRAPPY, ["--wrap", "--multi", "--no-unicode"], [["Tab"], ["Up"], ["Tab"]], (40, 14)),
+    "wrap-marker-lines": (WRAPPY, ["--wrap", "--multi", "--pointer=@@", "--marker=%", "--marker-multi-line=abc"], [["Up"], ["Tab"], ["Down"], ["Tab"]], (40, 14)),
+    "wrap-query": (WRAPPY, ["--wrap"], [["=zeta"], ["=  kap"]], (30, 12)),
+    "wrap-narrow": (WRAPPY, ["--wrap"], [["Up"]] * 3, (12, 10)),
+    "wrap-no-scrollbar": (WRAPPY, ["--wrap", "--no-scrollbar"], [["Up"]] * 2, (40, 12)),
+    "wrap-scroll-off0": (WRAPPY, ["--wrap", "--scroll-off=0"], [["Up"]] * 4, (40, 12)),
+    "wrap-scroll-off10": (WRAPPY, ["--wrap", "--scroll-off=10"], [["Up"]] * 4, (40, 12)),
+    "wrap-highlight-line": (WRAPPY, ["--wrap", "--highlight-line"], [["Up"], ["Up"]], (40, 14)),
+    "wrap-page": (WRAPPY, ["--wrap"], [["PageUp"], ["PageUp"], ["PageDown"], ["PageDown"], ["Home"], ["End"]], (40, 16)),
+    "wrap-half-page": (WRAPPY, ["--wrap", "--bind=ctrl-u:half-page-up,ctrl-d:half-page-down"], [["C-u"], ["C-u"], ["C-d"], ["C-d"]], (40, 16)),
+    "wrap-page-reverse": (WRAPPY, ["--wrap", "--layout=reverse"], [["PageDown"], ["PageDown"], ["PageUp"]], (40, 16)),
+    "wrap-page-mixed": (WRAPMIX, ["--wrap"], [["PageUp"]] * 3 + [["PageDown"]] * 2, (40, 16)),
+    "wrap-offset": (WRAPPY, ["--wrap", "--bind=ctrl-z:offset-middle,ctrl-t:offset-up,ctrl-y:offset-down"], [["Up"]] * 4 + [["C-z"], ["C-t"], ["C-y"], ["C-t"], ["C-t"], ["C-y"]], (40, 16)),
+    "wrap-resize": (WRAPPY, ["--wrap"], [["Up"]] * 3 + [["@50x20"], ["@30x12"]], (40, 16)),
+    "wrap-mouse": (WRAPPY, ["--wrap"], [["=\x1b[<0;5;3M\x1b[<0;5;3m"], ["=\x1b[<0;5;8M\x1b[<0;5;8m"], ["=\x1b[<0;5;13M\x1b[<0;5;13m"], ["Enter"]], (40, 16)),
+    "wrap-mouse-reverse": (WRAPPY, ["--wrap", "--layout=reverse"], [["=\x1b[<0;5;4M\x1b[<0;5;4m"], ["=\x1b[<0;5;8M\x1b[<0;5;8m"], ["Enter"]], (40, 16)),
+    "wrap-wheel": (WRAPPY, ["--wrap"], [["=\x1b[<64;5;5M"] * 3, ["=\x1b[<65;5;5M"] * 2, ["=\x1b[<64;5;5M"] * 12], (40, 16)),
+    "wrap-header": (WRAPPY, ["--wrap", "--header=hello hello hello hello hello hello hello", "--header-lines=1"], [["Up"]], (40, 14)),
+    "multi-line": (LINES, ["--read0"], [["Up"], ["Up"]], (40, 16)),
+    "multi-line-wrap": (LINES, ["--read0", "--wrap"], [["Up"], ["Up"], ["PageUp"]], (40, 16)),
+    "multi-line-off": (LINES, ["--read0", "--no-multi-line"], [["Up"]], (40, 16)),
+    "multi-line-off-wrap": (LINES, ["--read0", "--no-multi-line", "--wrap"], [["Up"]], (40, 16)),
+    "multi-line-select": (LINES, ["--read0", "--wrap", "--multi"], [["Tab"], ["Up"], ["Tab"]], (40, 16)),
+    "multi-line-reverse": (LINES, ["--read0", "--layout=reverse"], [["Down"], ["Down"]], (40, 16)),
+    "multi-line-clip": ("".join(f"a{i}\nb{i}\nc{i}\nd{i}\ne{i}\0" for i in range(4)), ["--read0"], [["Up"]], (30, 9)),
+    "multi-line-clip-reverse": ("".join(f"a{i}\nb{i}\nc{i}\nd{i}\ne{i}\0" for i in range(4)), ["--read0", "--layout=reverse"], [["Down"]], (30, 9)),
+    "multi-line-query": (LINES, ["--read0"], [["=zeta"], ["=  eps"]], (30, 16)),
+    "hscroll-narrow": (GREEK + "\n", [], [["=zeta"]], (30, 6)),
+    "hscroll-narrow2": (GREEK + "\n", [], [["=zeta"]], (25, 6)),
+    "hscroll-narrow3": (GREEK + "\n", [], [["='beta 'iota"]], (25, 6)),
+    "hscroll-off-small": (GREEK + "\n", ["--hscroll-off=3"], [["=zeta"]], (30, 6)),
+    "hscroll-ellipsis": (GREEK + "\n", ["--ellipsis=>>>"], [["=zeta"]], (20, 6)),
+    "no-scrollbar-width": (WRAPPY, ["--no-scrollbar"], [["Up"]] * 2, (40, 12)),
+    "no-scrollbar-header": (WRAPPY, ["--no-scrollbar", "--header=hello hello hello hello hello hello hello hello hello"], [["Up"]], (40, 12)),
     "frame-resize": (FRUIT, ["--border", "--margin=1", "--padding=1"], [["@30x8"], ["@80x24"]]),
 }
 

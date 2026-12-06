@@ -98,6 +98,12 @@ pub struct Ui {
     choices: u64,
     pub screen: Screen,
     pub list: ListArea,
+    /// The rows each item shown takes, from the first one shown, where they are more than one.
+    pub lines: Vec<usize>,
+    /// How long items are shown now.
+    pub wrap: crate::opts::Wrap,
+    /// The columns of the first row of a wrapped item and of the others, as drawn last.
+    pub wrap_caps: (usize, usize),
     /// The row of the prompt in the picture there is.
     pub prompt_row: Option<usize>,
     clicked: Option<(usize, Instant)>,
@@ -381,6 +387,11 @@ impl Ui {
         };
     }
 
+    /// Whether an item may take more than one row: wrapped, or with newlines in the items.
+    pub fn spans(&self) -> bool {
+        self.wrap != crate::opts::Wrap::Off || (self.opts.read0 && self.opts.multi_line)
+    }
+
     /// Up on the screen, which in the default layout is towards the worse matches.
     fn up(&mut self, by: isize, cycle: bool) {
         self.step(if self.opts.layout == Layout::Default { by } else { -by }, cycle);
@@ -549,6 +560,11 @@ impl Ui {
         for name in ["FZF_PREVIEW_LABEL", "FZF_BORDER_LABEL", "FZF_LIST_LABEL", "FZF_INPUT_LABEL", "FZF_HEADER_LABEL"] {
             set(name, String::new());
         }
+        match self.wrap {
+            crate::opts::Wrap::Off => {}
+            crate::opts::Wrap::Char => set("FZF_WRAP", "char".into()),
+            crate::opts::Wrap::Word => set("FZF_WRAP", "word".into()),
+        }
         set("FZF_DIRECTION", if o.layout == Layout::Default { "up" } else { "down" }.into());
         for (name, fields) in [("FZF_NTH", &o.nth), ("FZF_WITH_NTH", &o.with_nth)] {
             if !fields.is_empty() {
@@ -605,7 +621,7 @@ impl Ui {
                     return None;
                 }
                 self.settle(None);
-                let place = self.list.place(row - list.y, self.top).filter(|&p| p < self.matches.found)?;
+                let place = self.list.place(row - list.y, self.top, &self.lines).filter(|&p| p < self.matches.found)?;
                 let moved = place != self.current;
                 self.current = place;
                 let double = key.code == Code::Click && self.clicked.is_some_and(|(r, when)| r == row && when.elapsed() < DOUBLE_CLICK);
@@ -1031,6 +1047,9 @@ pub fn run(opts: Opts) -> Result<ExitCode, String> {
         choices: 0,
         screen: Screen::default(),
         list: ListArea::default(),
+        lines: Vec::new(),
+        wrap: opts.wrap,
+        wrap_caps: (0, 0),
         prompt_row: None,
         clicked: None,
         started: Instant::now(),

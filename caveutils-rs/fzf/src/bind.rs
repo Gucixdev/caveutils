@@ -87,8 +87,8 @@ impl Kind {
         matches!(
             self,
             ChangeBorderLabel | ChangeHeaderLines | ChangeHeaderLabel | ChangeFooterLabel | ChangeInfoCommand | ChangeInputLabel
-                | ChangeListLabel | ChangeNth | ChangeWithNth | ChangePreviewLabel | ToggleTrack | ToggleTrackCurrent | ToggleWrap
-                | ToggleWrapWord | ToggleMultiLine | ToggleRaw | EnableRaw | DisableRaw | TrackCurrent | UntrackCurrent | Jump
+                | ChangeListLabel | ChangeNth | ChangeWithNth | ChangePreviewLabel | ToggleTrack | ToggleTrackCurrent
+                | ToggleMultiLine | ToggleRaw | EnableRaw | DisableRaw | TrackCurrent | UntrackCurrent | Jump
                 | JumpAccept | TransformBorderLabel | TransformHeaderLines | TransformHeaderLabel | TransformFooterLabel
                 | TransformInfoCommand | TransformInputLabel | TransformListLabel | TransformNth | TransformWithNth
                 | TransformPreviewLabel | BgTransform | BgTransformBorderLabel | BgTransformGhost | BgTransformHeader
