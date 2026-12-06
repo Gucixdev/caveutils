@@ -11,9 +11,10 @@ the sessions' sockets are in a temporary directory; no file of the user's is lis
 The clock, the date and the free space in the corner are masked.
 
 Where the C version is wrong the port does not follow it, and these cases are left out here: a name that is not UTF-8
-is invisible in C; ctrl-q never reaches it (the terminal takes it for flow control); at 36 to 39 columns it wraps the
-names out of the list; two files that hash to one slot of its line cache are counted over and over, so the trees with
-many files give them an ending that is not counted and a run in which the C total stays incomplete is tried again; at 16 columns or fewer a move draws two lines of the list again.
+is invisible in C; ctrl-q never reaches it (the terminal takes it for flow control); at 36 to 39 columns, where neither
+shows names, a letter of one leaks under the list; at 16 columns or fewer a move draws two lines of the list again.
+Two files that hash to one slot of the C line cache are counted over and over: the trees with many files give them an
+ending that is not counted, and a run in which the C total stays incomplete is tried again.
 Not ported on purpose: C makes the missing directories of a path it is given.
 """
 import importlib.machinery, importlib.util, os, re, shlex, stat, sys, time

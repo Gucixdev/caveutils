@@ -30,5 +30,5 @@ version that does nothing here says so; the hint bar already lists all of them.
 
 - A name that is not UTF-8 is shown with a replacement character; the C version shows an empty name.
 - `^Q` quits; in the C version the terminal takes it for flow control.
-- At 36 to 39 columns the list keeps its rows; the C version wraps the names out of them.
+- At 36 to 39 columns neither version has room to show a name; the C version also leaks a letter of one under the list.
 - A directory of a path given on the command line that is missing is an error; the C version creates it.
