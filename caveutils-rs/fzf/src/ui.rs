@@ -403,7 +403,7 @@ impl Ui {
 
     /// Whether an item may take more than one row: wrapped, or with newlines in the items.
     pub fn spans(&self) -> bool {
-        self.wrap != crate::opts::Wrap::Off || (self.opts.read0 && self.opts.multi_line)
+        self.wrap != crate::opts::Wrap::Off || (self.opts.read0 && self.opts.multi_line) || self.opts.gap > 0
     }
 
     /// Up on the screen, which in the default layout is towards the worse matches.

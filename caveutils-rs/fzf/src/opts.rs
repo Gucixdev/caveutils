@@ -211,6 +211,10 @@ pub struct Opts {
     pub with_template: Option<Vec<Part>>,
     /// The file of `--history` and the most entries it keeps.
     pub history: Option<String>,
+    /// `--gap`: the empty rows after each item, and `--gap-line`: what the last of them is drawn with (None is the
+    /// default, an empty text no line).
+    pub gap: usize,
+    pub gap_line: Option<String>,
     pub history_size: usize,
     pub delim: Delim,
     pub filter: Option<Vec<u8>>,
@@ -241,7 +245,7 @@ Other:     -f/--filter --print-query --accept-nth --read0 --print0 --ansi
 Not in fzf: --typos: a word of 5 characters or more written without ' ^ $ ! is also found with a mistake in it
            (a character wrong, missing, added, or two swapped), of 9 or more with two
 
-Not ported yet: {n} in --with-nth --header-lines-border --gap --track --listen";
+Not ported yet: {n} in --with-nth --header-lines-border --track --listen";
 
 #[derive(Clone, Copy)]
 enum Arg {
@@ -277,7 +281,7 @@ const INTERFACE: &[(&str, char, Arg)] = &[
     ("header-lines", '\0', Arg::One), ("header-first", '\0', Arg::None), ("footer", '\0', Arg::One), ("no-input", '\0', Arg::None),
     ("color", '\0', Arg::One), ("black", '\0', Arg::None), ("highlight-line", '\0', Arg::None), ("wrap", '\0', Arg::Maybe), ("wrap-word", '\0', Arg::None),
     ("wrap-sign", '\0', Arg::One), ("preview-wrap-sign", '\0', Arg::One), ("multi-line", '\0', Arg::None),
-    ("gap", '\0', Arg::Maybe), ("history", '\0', Arg::One), ("history-size", '\0', Arg::One), ("preview", '\0', Arg::One),
+    ("gap", '\0', Arg::Maybe), ("gap-line", '\0', Arg::Maybe), ("history", '\0', Arg::One), ("history-size", '\0', Arg::One), ("preview", '\0', Arg::One),
     ("preview-window", '\0', Arg::One), ("preview-label", '\0', Arg::One), ("preview-label-pos", '\0', Arg::One), ("preview-border", '\0', Arg::Maybe), ("bind", '\0', Arg::One), ("hints", '\0', Arg::Maybe),
     ("unicode", '\0', Arg::None), ("listen", '\0', Arg::Maybe), ("with-shell", '\0', Arg::One), ("bold", '\0', Arg::None),
     ("scrollbar", '\0', Arg::Maybe), ("separator", '\0', Arg::One), ("ghost", '\0', Arg::One), ("style", '\0', Arg::One),
@@ -511,6 +515,8 @@ impl Opts {
             with_nth: Vec::new(),
             with_template: None,
             history: None,
+            gap: 0,
+            gap_line: None,
             history_size: 1000,
             delim: Delim::Awk,
             filter: None,
@@ -731,7 +737,16 @@ impl Opts {
             }
             "walker-root" if !negated => self.walker.roots = vec![value.to_vec()],
             "walker-skip" if !negated => self.walker.skip = value.split(|&b| b == b',').filter(|n| !n.is_empty()).map(<[u8]>::to_vec).collect(),
-            "gap" => self.refuse("gap", !negated),
+            "gap" => {
+                self.gap = match &*text {
+                    _ if negated => 0,
+                    "" => 1,
+                    n => n.parse::<i64>().map_err(|_| format!("not a valid integer: {n}"))?.max(0) as usize,
+                }
+            }
+            // a bare `--gap-line` is the default line, `--gap-line=` none
+            "gap-line" if negated => self.gap_line = Some(String::new()),
+            "gap-line" => self.gap_line = (&*text != "\0").then(|| text.clone().into_owned()),
             "history" => self.history = (!negated).then(|| text.clone().into_owned()),
             "history-size" if !negated => {
                 self.history_size = text.parse().ok().filter(|&n| n >= 1).ok_or("history max must be a positive integer")?;
@@ -918,6 +933,7 @@ fn apply(opts: &mut Opts, args: &[Vec<u8>]) -> Result<Option<&'static str>, Stri
                 i += 1;
                 &args[i - 1]
             }
+            (Arg::Maybe, None) if name == "gap-line" => b"\0",
             // "--no-color" and its like take nothing
             (Arg::One, None) if !negated => {
                 let next = args.get(i).ok_or_else(|| match name {

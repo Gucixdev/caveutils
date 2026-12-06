@@ -21,19 +21,19 @@ fzf/latency                    # the interface: time to the first picture and fr
 lean4/run                      # proofs about the search, and the program held to their model (lean4/README.md)
 ```
 
-It does not replace the installed `fzf` yet. The interface does what the original does in the 679 scenarios of
+It does not replace the installed `fzf` yet. The interface does what the original does in the 695 scenarios of
 `fzf/uitest`: the three layouts, `--multi`, headers and footer, `--info`, colour schemes and `--color`, `--height`,
 `--wrap` and `--wrap=word` (`--wrap-sign`, `toggle-wrap`, paging by lines), lines with newlines (`--read0`,
 `--no-multi-line`, `--marker-multi-line`, `toggle-multi-line`), `--raw` (`toggle-raw`, `--gutter-raw`, `up-match`), `--border` (every shape, `--border-label` and its position, `line` under `--height`), `--list-border`, `--input-border`,
 `--header-border`, `--footer-border` and `--preview-label` with their labels (and the `change-`/`transform-` actions for them), `--style=default|minimal|full`, `--margin`, `--padding`,
-`--history` and `--history-size` (CTRL-P/CTRL-N, `prev-history`, `next-history`, the file as the original writes it),
+`--gap` and `--gap-line`, `--history` and `--history-size` (CTRL-P/CTRL-N, `prev-history`, `next-history`, the file as the original writes it),
 `--walker`, `--walker-root` and `--walker-skip` (the built-in walker, also under `-f`), `--bash`, `--zsh` and `--fish`
 (the scripts of the original; CTRL-T, CTRL-R and ALT-C of the bash one were driven in a private shell), `--expect`, `--select-1`, `--exit-0`, `--accept-nth`, line editing, the mouse, `--preview` with
 `--preview-window`
 (places, sizes, borders, wrapping, scrolling by shift-up/down and the wheel, the placeholders and `FZF_*` variables),
 and `--bind` with its events, `reload`, `execute`, `become`, the `transform` actions, `--disabled` and `--no-input`.
 
-Options that need what is not ported (`--header-lines-border`, `--gap`,
+Options that need what is not ported (`--header-lines-border`,
 `--track`, `--listen`) are refused by name, and so are bindings that need it: `bg-transform-*-label`,
 `change-nth`, `change-with-nth`, `change-header-lines`, the info command, tracking, jumping,
 the `bg-` transforms, `sigstop` and the events `every`, `click-header` and `click-footer`. Image protocols in

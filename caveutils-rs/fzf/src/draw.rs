@@ -863,10 +863,11 @@ pub fn wrapped_height(ui: &mut Ui, pattern: &Pattern, place: usize) -> usize {
     if !ui.opts.multi_line {
         flatten(&mut cells);
     }
+    let gap = ui.opts.gap;
     if ui.wrap == Wrap::Off {
-        return cut_lines(&cells, usize::MAX, usize::MAX, false).len();
+        return cut_lines(&cells, usize::MAX, usize::MAX, false).len() + gap;
     }
-    cut_lines(&cells, first, rest, ui.wrap == Wrap::Word).len()
+    cut_lines(&cells, first, rest, ui.wrap == Wrap::Word).len() + gap
 }
 
 /// The first place shown, so that the current item is whole in view with `scroll_off` lines beyond it on either side
@@ -921,12 +922,13 @@ fn wrapped_list(ui: &mut Ui, look: &Look, pattern: &Pattern, rows: usize) {
         let parts: Vec<String> = given.chars().map(String::from).collect();
         (parts.len() == 3).then_some(parts)
     };
+    let gap_line = opts.gap_line.clone().unwrap_or_else(|| if opts.unicode { "┈" } else { "-" }.into());
     let (mut work, mut shown, mut matched) = (Work::default(), Vec::new(), Vec::new());
     let mut heights: HashMap<usize, usize> = HashMap::new();
     let (start, current) = (ui.top, ui.current);
     let top = scrolled_lines(start, current, rows, found, opts.scroll_off, &mut |place| {
         *heights.entry(place).or_insert_with(|| {
-            wrap_item(ui, look, pattern, place, sign, &mut Work::default(), &mut Vec::new(), &mut Vec::new()).map_or(1, |w| w.lines.len())
+            wrap_item(ui, look, pattern, place, sign, &mut Work::default(), &mut Vec::new(), &mut Vec::new()).map_or(1, |w| w.lines.len()) + opts.gap
         })
     });
     ui.top = top;
@@ -936,21 +938,23 @@ fn wrapped_list(ui: &mut Ui, look: &Look, pattern: &Pattern, rows: usize) {
     let mut place = top;
     while used < rows && place < found {
         let Some(item) = wrap_item(ui, look, pattern, place, sign, &mut work, &mut shown, &mut matched) else { break };
-        let h = item.lines.len();
+        // the lines of the text, then the gap
+        let th = item.lines.len();
+        let h = th + opts.gap;
         ui.lines.push(h);
         let current = place == ui.current;
         let selected = ui.selected.contains_key(&item.id);
         let (base, _) = item_styles(selected, look, current);
         for (k, &(from, to, soft)) in item.lines.iter().enumerate() {
             // the rows past the far edge are not drawn: the first lines in a list that grows upwards, the last otherwise
-            let n = if ui.list.bottom_up && !(used == 0 && h > rows) { used + (h - 1 - k) } else if ui.list.bottom_up { rows - 1 - k.min(rows) } else { used + k };
-            if n >= rows || (used == 0 && h > rows && k >= rows) {
+            let n = if ui.list.bottom_up && !(used == 0 && th > rows) { used + (th - 1 - k) } else if ui.list.bottom_up { rows - 1 - k.min(rows) } else { used + k };
+            if n >= rows || (used == 0 && th > rows && k >= rows) {
                 continue;
             }
             let row = ui.list.row(n);
-            let marker = selected.then(|| match (h, &multi) {
+            let marker = selected.then(|| match (th, &multi) {
                 (1, _) | (_, None) => look.marker.as_str(),
-                (_, Some(m)) => if k == 0 { m[0].as_str() } else if k == h - 1 { m[2].as_str() } else { m[1].as_str() },
+                (_, Some(m)) => if k == 0 { m[0].as_str() } else if k == th - 1 { m[2].as_str() } else { m[1].as_str() },
             });
             decorate(ui, look, row, current, marker, base, room);
             let mut x = look.indent;
@@ -959,7 +963,7 @@ fn wrapped_list(ui: &mut Ui, look: &Look, pattern: &Pattern, rows: usize) {
             }
             let mut part = item.cells[from..to].to_vec();
             // where the end of an item is cut off, a newline that goes on is shown
-            let tail_cut = if ui.list.bottom_up { used == 0 && h > rows && k + 1 == rows } else { used + k + 1 == rows && k + 1 < h };
+            let tail_cut = if ui.list.bottom_up { used == 0 && th > rows && k + 1 == rows } else { used + k + 1 == rows && k + 1 < th };
             if tail_cut && !item.lines[k + 1].2 {
                 part.push(Glyph { ch: '␊', columns: 1, style: Style { attr: base.attr | DIM, ..base }, hit: false });
             }
@@ -973,6 +977,28 @@ fn wrapped_list(ui: &mut Ui, look: &Look, pattern: &Pattern, rows: usize) {
             let cut = Cut { ellipsis: &look.ellipsis, want, keep_right: opts.keep_right, margin: opts.hscroll_off, style: base };
             line(&mut ui.screen, x, row, room.saturating_sub(x - look.indent), part, total, &cut);
         }
+        // the empty rows after the item, the last of them with the line
+        for g in 0..opts.gap {
+            let n = used + th + g;
+            if n >= rows {
+                break;
+            }
+            let row = ui.list.row(n);
+            decorate(ui, look, row, false, None, look.plain, room);
+            if g + 1 == opts.gap && !gap_line.is_empty() {
+                let mut text = String::new();
+                let mut columns = 0;
+                for c in gap_line.chars().cycle() {
+                    let w = text_width(c.encode_utf8(&mut [0; 4]));
+                    if columns + w > room {
+                        break;
+                    }
+                    text.push(c);
+                    columns += w;
+                }
+                ui.screen.text(look.indent, row, &text, Style { fg: 59, ..look.plain }, room);
+            }
+        }
         used += h;
         place += 1;
     }
@@ -984,9 +1010,10 @@ fn wrapped_list(ui: &mut Ui, look: &Look, pattern: &Pattern, rows: usize) {
         let count = rows.min(found - from);
         let mut sum = 0;
         for p in from..from + count {
+            // the gap does not count here
             sum += *heights.entry(p).or_insert_with(|| {
-                wrap_item(ui, look, pattern, p, sign, &mut Work::default(), &mut Vec::new(), &mut Vec::new()).map_or(1, |w| w.lines.len())
-            });
+                wrap_item(ui, look, pattern, p, sign, &mut Work::default(), &mut Vec::new(), &mut Vec::new()).map_or(1, |w| w.lines.len()) + opts.gap
+            }) - opts.gap;
         }
         let per = (sum / count.max(1)).max(1);
         if found * per > rows {
