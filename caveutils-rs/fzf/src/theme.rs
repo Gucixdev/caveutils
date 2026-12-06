@@ -92,6 +92,17 @@ pub enum Slot {
     Preview,
     PreviewBorder,
     PreviewScrollbar,
+    /// The label of `--border` and the labels of the parts, each with the border of its part.
+    Label,
+    ListBorder,
+    ListLabel,
+    InputBorder,
+    InputLabel,
+    HeaderBorder,
+    HeaderLabel,
+    FooterBorder,
+    FooterLabel,
+    PreviewLabel,
     /// Accepted in `--color` for the parts that are not ported.
     Other,
 }
@@ -141,6 +152,7 @@ impl Theme {
             (CurrentMatch, 151, UNSET, 0),
             (Info, 144, UNSET, 0),
             (Border, 59, UNSET, 0),
+            (Label, 145, UNSET, 0),
             (Prompt, 110, UNSET, BOLD),
             (Pointer, 161, UNSET, BOLD),
             (Marker, 168, UNSET, 0),
@@ -159,6 +171,7 @@ impl Theme {
             (CurrentMatch, 23, UNSET, 0),
             (Info, 101, UNSET, 0),
             (Border, 145, UNSET, 0),
+            (Label, 59, UNSET, 0),
             (Prompt, 25, UNSET, BOLD),
             (Pointer, 161, UNSET, BOLD),
             (Marker, 168, UNSET, 0),
@@ -184,6 +197,7 @@ impl Theme {
             (Footer, 6, UNSET, 0),
             (Query, DEFAULT, UNSET, BOLD),
             (Border, DEFAULT, UNSET, DIM),
+            (Label, DEFAULT, UNSET, 0),
             (Separator, DEFAULT, UNSET, DIM),
             (Scrollbar, DEFAULT, UNSET, DIM),
         ])
@@ -199,6 +213,7 @@ impl Theme {
             (CurrentMatch, 4, UNSET, BOLD),
             (Info, 14, UNSET, 0),
             (Border, 14, UNSET, 0),
+            (Label, DEFAULT, UNSET, 0),
             (Prompt, 15, UNSET, BOLD),
             (Pointer, 12, UNSET, BOLD),
             (Marker, 10, UNSET, 0),
@@ -219,6 +234,7 @@ impl Theme {
             (Pointer, DEFAULT, DEFAULT, BOLD),
             (Query, DEFAULT, DEFAULT, BOLD),
             (Border, DEFAULT, DEFAULT, DIM),
+            (Label, DEFAULT, DEFAULT, 0),
             (Gutter, DEFAULT, DEFAULT, DIM),
             (Separator, DEFAULT, DEFAULT, DIM),
             (Scrollbar, DEFAULT, DEFAULT, DIM),
@@ -255,7 +271,11 @@ impl Theme {
             "bg+" => (Current, true),
             "hl+" => (CurrentMatch, false),
             "info" => (Info, false),
-            "border" | "list-border" | "input-border" | "header-border" | "footer-border" => (Border, false),
+            "border" => (Border, false),
+            "list-border" => (ListBorder, false),
+            "input-border" => (InputBorder, false),
+            "header-border" => (HeaderBorder, false),
+            "footer-border" => (FooterBorder, false),
             "prompt" => (Prompt, false),
             "pointer" => (Pointer, false),
             "marker" => (Marker, false),
@@ -277,8 +297,13 @@ impl Theme {
             "preview-bg" => (Preview, true),
             "preview-border" => (PreviewBorder, false),
             "preview-scrollbar" => (PreviewScrollbar, false),
-            "preview-label" | "label" | "border-label"
-            | "list-label" | "input-label" | "header-label" | "footer-label" | "nth" => (Other, false),
+            "label" | "border-label" => (Label, false),
+            "list-label" => (ListLabel, false),
+            "input-label" => (InputLabel, false),
+            "header-label" => (HeaderLabel, false),
+            "footer-label" => (FooterLabel, false),
+            "preview-label" => (PreviewLabel, false),
+            "nth" => (Other, false),
             _ => return Err(invalid()),
         };
         // attributes add to those the slot has from the start, unless `regular` takes those away
@@ -368,6 +393,18 @@ impl Theme {
             }
             if style.bg == UNSET && slot == Preview {
                 style.bg = from.bg;
+            }
+        }
+        // the borders of the parts take after the border of the finder, the labels after the label
+        for (slot, from) in [
+            (ListBorder, Border), (InputBorder, Border), (HeaderBorder, Border), (FooterBorder, Border), (Label, Border),
+            (ListLabel, Label), (InputLabel, Label), (HeaderLabel, Label), (FooterLabel, Label), (PreviewLabel, Label),
+        ] {
+            let from = self[from];
+            let style = &mut self.slots[slot as usize];
+            if style.fg == UNSET {
+                style.fg = from.fg;
+                style.attr |= from.attr;
             }
         }
         for style in &mut self.slots {

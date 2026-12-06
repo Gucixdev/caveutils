@@ -4,6 +4,7 @@ mod algo;
 mod ansi;
 mod bind;
 mod draw;
+mod frame;
 mod items;
 mod keys;
 mod matcher;

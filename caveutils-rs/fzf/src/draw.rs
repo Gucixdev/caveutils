@@ -8,6 +8,7 @@ use crate::screen::Screen;
 use crate::theme::{BOLD, DIM, Slot, Style, Theme};
 use crate::ui::Ui;
 use crate::width::{text_width, width};
+use crate::frame;
 use crate::window::{self, Placed, Position, Rect};
 
 /// Where the list was drawn last.
@@ -86,7 +87,7 @@ fn order(o: &Opts) -> Vec<Part> {
 pub fn height(ui: &Ui, terminal: usize) -> usize {
     let o = &ui.opts;
     let Some(h) = o.height else { return terminal };
-    let others: usize = order(o).into_iter().map(|p| wanted(o, p)).sum();
+    let others: usize = order(o).into_iter().map(|p| wanted(o, p)).sum::<usize>() + if o.border == window::Shape::Line { 0 } else { frame::rows(o, terminal) };
     let share = |v: usize| if h.percent { terminal * v / 100 } else { v };
     let mut rows = if h.short_of { terminal.saturating_sub(share(h.value)) } else { share(h.value) };
     if h.percent {
@@ -127,11 +128,19 @@ fn has_preview(o: &Opts) -> bool {
 
 /// Shares a screen between the list with its prompt and the preview.
 pub fn areas(o: &Opts, width: usize, height: usize) -> (Rect, Option<Placed<'_>>) {
+    let inside = frame::frame(o, width, height).inner;
+    // the scrollbar of the list stands in the blank column inside a right border
+    let wider = |list: Rect| {
+        let reaches = list.width > 0 && list.x + list.width == inside.x + inside.width;
+        Rect { width: list.width + usize::from(reaches && window::sides_of(frame::shape(o)).right && !o.list_scrollbar().is_empty()), ..list }
+    };
     if !has_preview(o) {
-        return (Rect { x: 0, y: 0, width, height }, None);
+        return (wider(inside), None);
     }
     let input = wanted(o, Part::Info) + wanted(o, Part::Input);
-    window::place(&o.preview_window, width, height, input, !o.preview_scrollbar().is_empty())
+    let (list, placed) = window::place(&o.preview_window, inside.width, inside.height, input, !o.preview_scrollbar().is_empty());
+    let moved = |r: Rect| Rect { x: r.x + inside.x, y: r.y + inside.y, ..r };
+    (wider(moved(list)), placed.map(|p| Placed { outer: moved(p.outer), inner: moved(p.inner), ..p }))
 }
 
 #[derive(Clone, Copy)]
@@ -303,6 +312,17 @@ pub fn draw(ui: &mut Ui) -> Option<(usize, usize)> {
 
     for y in 0..ui.screen.height {
         ui.screen.fill(0, y, ui.screen.width, look.plain);
+    }
+    let boxed = frame::frame(&opts, ui.screen.width, ui.screen.height);
+    let shape = frame::shape(&opts);
+    if shape != window::Shape::None {
+        let sides = window::sides_of(shape);
+        let style = look.of(Slot::Border);
+        frame::draw_border(&mut ui.screen, boxed.outer, sides, window::glyphs(shape, unicode), style);
+        let on_bottom = frame::LabelPos { bottom: opts.border_label_pos.bottom, ..opts.border_label_pos };
+        if (on_bottom.bottom && sides.bottom) || (!on_bottom.bottom && sides.top) {
+            frame::draw_label(&mut ui.screen, boxed.outer, &opts.border_label, on_bottom, &look.ellipsis, look.of(Slot::Label));
+        }
     }
     ui.screen.view(area);
     let (w, h) = (ui.screen.width, ui.screen.height);

@@ -9,7 +9,7 @@ use crate::runner::{Event, Job, Runner};
 use crate::screen::Screen;
 use crate::theme::{DIM, REVERSE, Slot, Style, Theme};
 use crate::width::{text_width, width};
-use crate::window::{Placed, PreviewWindow, Rect, Shape};
+use crate::window::{self, Placed, PreviewWindow, Rect};
 
 /// What was true when the window was last redrawn.
 #[derive(Default, Clone, Copy)]
@@ -668,38 +668,8 @@ fn frame(screen: &mut Screen, placed: &Placed, opts: &Opts, theme: &Theme) {
     for y in outer.y..outer.y + outer.height {
         screen.fill(outer.x, y, outer.width, theme[Slot::Preview]);
     }
-    let sides = window.sides();
-    // top, bottom, left, right, then the corners in the same order: top left, top right, bottom left, bottom right
-    let glyphs: [char; 8] = match window.border() {
-        _ if !opts.unicode => ['-', '-', '|', '|', '+', '+', '+', '+'],
-        Shape::Sharp => ['─', '─', '│', '│', '┌', '┐', '└', '┘'],
-        Shape::Bold => ['━', '━', '┃', '┃', '┏', '┓', '┗', '┛'],
-        Shape::Double => ['═', '═', '║', '║', '╔', '╗', '╚', '╝'],
-        Shape::Block => ['▀', '▄', '▌', '▐', '▛', '▜', '▙', '▟'],
-        Shape::ThinBlock => ['▔', '▁', '▏', '▕', '🭽', '🭾', '🭼', '🭿'],
-        Shape::Dashed => ['╶', '╶', '┆', '┆', '╭', '╮', '╰', '╯'],
-        _ => ['─', '─', '│', '│', '╭', '╮', '╰', '╯'],
-    };
     let style = on_preview(theme, Slot::PreviewBorder);
-    let (right, bottom, end) = (outer.x + outer.width - 1, outer.y + outer.height - 1, outer.x + outer.width);
-    let mut put = |x, y, n: usize| {
-        screen.put(x, y, glyphs[n], style, end);
-    };
-    for (shown, y, n) in [(sides.top, outer.y, 0), (sides.bottom, bottom, 1)] {
-        if shown {
-            (outer.x..end).for_each(|x| put(x, y, n));
-        }
-    }
-    for (shown, x, n) in [(sides.left, outer.x, 2), (sides.right, right, 3)] {
-        if shown {
-            (outer.y..=bottom).for_each(|y| put(x, y, n));
-        }
-    }
-    for (first, second, x, y, n) in [(sides.top, sides.left, outer.x, outer.y, 4), (sides.top, sides.right, right, outer.y, 5), (sides.bottom, sides.left, outer.x, bottom, 6), (sides.bottom, sides.right, right, bottom, 7)] {
-        if first && second {
-            put(x, y, n);
-        }
-    }
+    crate::frame::draw_border(screen, outer, window.sides(), window::glyphs(window.border(), opts.unicode), style);
 }
 
 #[cfg(test)]

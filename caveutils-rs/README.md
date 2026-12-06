@@ -20,13 +20,16 @@ fzf/latency                    # the interface: time to the first picture and fr
 lean4/run                      # proofs about the search, and the program held to their model (lean4/README.md)
 ```
 
-It does not replace the installed `fzf` yet. The interface does what the original does in the 309 scenarios of
+It does not replace the installed `fzf` yet. The interface does what the original does in the 389 scenarios of
 `fzf/uitest`: the three layouts, `--multi`, headers and footer, `--info`, colour schemes and `--color`, `--height`,
-`--expect`, `--select-1`, `--exit-0`, `--accept-nth`, line editing, the mouse, `--preview` with `--preview-window`
+`--border` (every shape, `--border-label` and its position, `line` under `--height`), `--margin`, `--padding`,
+`--bash`, `--zsh` and `--fish` (they print the scripts of the original; the options those scripts use are not all
+ported yet), `--expect`, `--select-1`, `--exit-0`, `--accept-nth`, line editing, the mouse, `--preview` with
+`--preview-window`
 (places, sizes, borders, wrapping, scrolling by shift-up/down and the wheel, the placeholders and `FZF_*` variables),
 and `--bind` with its events, `reload`, `execute`, `become`, the `transform` actions, `--disabled` and `--no-input`.
 
-Options that need what is not ported (`--preview-label`, `--border` and the other frames, `--margin`, `--padding`,
+Options that need what is not ported (`--preview-label`, the borders and labels of the list, input, header and footer,
 `--wrap`, `--track`, `--history`, `--listen`) are refused by name, and so are bindings that need it: the labels,
 `change-nth`, `change-with-nth`, `change-header-lines`, the info command, tracking, wrapping, raw mode, jumping,
 history, the `bg-` transforms, `sigstop` and the events `every`, `click-header` and `click-footer`. Image protocols in

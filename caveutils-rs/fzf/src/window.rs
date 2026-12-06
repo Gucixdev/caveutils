@@ -42,6 +42,8 @@ pub enum Shape {
     Right,
     /// One line on the side towards the list.
     Line,
+    /// A section drawn inside the box of the one next to it.
+    Inline,
 }
 
 /// Which sides of the preview have a border.
@@ -96,10 +98,40 @@ impl Default for PreviewWindow {
     }
 }
 
+/// Which sides a border of this shape has; a line or nothing has none.
+pub fn sides_of(shape: Shape) -> Sides {
+    let (top, bottom, left, right) = match shape {
+        Shape::None | Shape::Line | Shape::Inline => (false, false, false, false),
+        Shape::Horizontal => (true, true, false, false),
+        Shape::Vertical => (false, false, true, true),
+        Shape::Top => (true, false, false, false),
+        Shape::Bottom => (false, true, false, false),
+        Shape::Left => (false, false, true, false),
+        Shape::Right => (false, false, false, true),
+        _ => (true, true, true, true),
+    };
+    Sides { top, bottom, left, right }
+}
+
+/// The characters of a border: top, bottom, left, right, then the corners top left, top right, bottom left, bottom right.
+pub fn glyphs(shape: Shape, unicode: bool) -> [char; 8] {
+    match shape {
+        _ if !unicode => ['-', '-', '|', '|', '+', '+', '+', '+'],
+        Shape::Sharp => ['─', '─', '│', '│', '┌', '┐', '└', '┘'],
+        Shape::Bold => ['━', '━', '┃', '┃', '┏', '┓', '┗', '┛'],
+        Shape::Double => ['═', '═', '║', '║', '╔', '╗', '╚', '╝'],
+        Shape::Block => ['▀', '▄', '▌', '▐', '▛', '▜', '▙', '▟'],
+        Shape::ThinBlock => ['▔', '▁', '▏', '▕', '🭽', '🭾', '🭼', '🭿'],
+        Shape::Dashed => ['╶', '╶', '┆', '┆', '╭', '╮', '╰', '╯'],
+        _ => ['─', '─', '│', '│', '╭', '╮', '╰', '╯'],
+    }
+}
+
 pub fn shape(name: &str) -> Option<Shape> {
     Some(match name {
         "rounded" | "" => Shape::Rounded,
         "line" => Shape::Line,
+        "inline" => Shape::Inline,
         "sharp" => Shape::Sharp,
         "bold" => Shape::Bold,
         "block" => Shape::Block,
@@ -262,17 +294,7 @@ impl PreviewWindow {
     }
 
     pub fn sides(&self) -> Sides {
-        let (top, bottom, left, right) = match self.border() {
-            Shape::None | Shape::Line => (false, false, false, false),
-            Shape::Horizontal => (true, true, false, false),
-            Shape::Vertical => (false, false, true, true),
-            Shape::Top => (true, false, false, false),
-            Shape::Bottom => (false, true, false, false),
-            Shape::Left => (false, false, true, false),
-            Shape::Right => (false, false, false, true),
-            _ => (true, true, true, true),
-        };
-        Sides { top, bottom, left, right }
+        sides_of(self.border())
     }
 
     pub fn above_or_below(&self) -> bool {

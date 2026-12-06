@@ -7,6 +7,7 @@ use std::os::unix::ffi::OsStringExt;
 use crate::algo::Scheme;
 use crate::bind::{self, Keymap, Kind, Trigger};
 use crate::keys::Key;
+use crate::frame::{LabelPos, Size, parse_label_pos, parse_sides};
 use crate::theme::Theme;
 use crate::width::width;
 use crate::window::{self, PreviewWindow, Shape};
@@ -133,6 +134,13 @@ pub struct Opts {
     pub header_first: bool,
     pub footer: Option<Vec<u8>>,
     pub footer_rule: bool,
+    /// `--margin` and `--padding`: top, right, bottom, left.
+    pub margin: [Size; 4],
+    pub padding: [Size; 4],
+    /// `--border`, with its label.
+    pub border: Shape,
+    pub border_label: String,
+    pub border_label_pos: LabelPos,
     pub no_input: bool,
     pub colors: Vec<String>,
     pub no_color: bool,
@@ -389,6 +397,11 @@ impl Opts {
             header_first: false,
             footer: None,
             footer_rule: true,
+            margin: [Size::default(); 4],
+            padding: [Size::default(); 4],
+            border: Shape::None,
+            border_label: String::new(),
+            border_label_pos: LabelPos::default(),
             no_input: false,
             colors: Vec::new(),
             no_color: false,
@@ -554,12 +567,14 @@ impl Opts {
                 self.footer_rule = !negated && value != b"none";
                 self.refuse("footer-border", !negated && !matches!(value, b"none" | b"line"));
             }
-            "border" => self.refuse("border", !negated && value != b"none"),
+            "border" => self.border = if negated { Shape::None } else { border_shape(&text)? },
+            "border-label" => self.border_label = if negated { String::new() } else { text.clone().into_owned() },
+            "border-label-pos" => self.border_label_pos = parse_label_pos(&text)?,
             "list-border" => self.refuse("list-border", !negated && value != b"none"),
             "input-border" => self.refuse("input-border", !negated && value != b"none"),
             "header-border" => self.refuse("header-border", !negated && value != b"none"),
-            "margin" => self.refuse("margin", !negated && value != b"0"),
-            "padding" => self.refuse("padding", !negated && value != b"0"),
+            "margin" => self.margin = parse_sides("margin", &text)?,
+            "padding" => self.padding = parse_sides("padding", &text)?,
             "style" => self.refuse("style", !negated && value != b"default"),
             "preview" => self.preview = (!negated && !value.is_empty()).then(|| text.into_owned()),
             "no-preview" => self.preview = None,
@@ -581,9 +596,6 @@ impl Opts {
             "raw" => self.refuse("raw", !negated),
             "filepath-word" => self.refuse("filepath-word", !negated),
             "black" => self.refuse("black", !negated),
-            "bash" => self.refuse("bash", true),
-            "zsh" => self.refuse("zsh", true),
-            "fish" => self.refuse("fish", true),
             // what is left changes nothing without the parts above, or nothing here at all
             _ => {}
         }
@@ -712,10 +724,23 @@ fn apply(opts: &mut Opts, args: &[Vec<u8>]) -> Result<Option<&'static str>, Stri
         match name {
             "help" => return Ok(Some(HELP)),
             "version" => return Ok(Some(VERSION)),
+            "bash" if !negated => return Ok(Some(script(include_str!("shell/key-bindings-and-completion.bash")))),
+            "zsh" if !negated => return Ok(Some(script(include_str!("shell/key-bindings-and-completion.zsh")))),
+            "fish" if !negated => return Ok(Some(script(include_str!("shell/key-bindings.fish")))),
             _ => opts.set(name, value, negated)?,
         }
     }
     Ok(None)
+}
+
+/// The shape of a border given by name; `--border` alone is rounded.
+pub fn border_shape(name: &str) -> Result<Shape, String> {
+    window::shape(name).ok_or_else(|| "invalid border style (expected: rounded|sharp|bold|block|thinblock|double|dashed|horizontal|vertical|top|bottom|left|right|line|inline|none)".into())
+}
+
+/// A shell script as it is printed: the caller adds the last newline.
+fn script(text: &'static str) -> &'static str {
+    text.strip_suffix('\n').unwrap_or(text)
 }
 
 /// Splits `FZF_DEFAULT_OPTS` like a shell does, with quotes and backslashes and nothing more.
