@@ -94,7 +94,7 @@ impl Kind {
                 | BgTransformHeaderLines | BgTransformFooter | BgTransformHeaderLabel | BgTransformFooterLabel
                 | BgTransformInfoCommand | BgTransformInputLabel | BgTransformListLabel | BgTransformNth | BgTransformWithNth
                 | BgTransformPointer | BgTransformPreviewLabel | BgTransformPrompt | BgTransformQuery | BgTransformSearch | BgCancel
-                | PrevHistory | NextHistory | SigStop
+                | SigStop
         )
     }
 }
@@ -121,7 +121,7 @@ const NAMED: &[(&str, Code)] = &[
     ("end", Code::End), ("delete", Code::Delete), ("page-up", Code::PageUp), ("page-down", Code::PageDown),
 ];
 
-fn key(code: Code, mods: u8) -> Trigger {
+pub fn key(code: Code, mods: u8) -> Trigger {
     Trigger::Key(Key { code, mods })
 }
 

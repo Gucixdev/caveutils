@@ -21,11 +21,12 @@ fzf/latency                    # the interface: time to the first picture and fr
 lean4/run                      # proofs about the search, and the program held to their model (lean4/README.md)
 ```
 
-It does not replace the installed `fzf` yet. The interface does what the original does in the 668 scenarios of
+It does not replace the installed `fzf` yet. The interface does what the original does in the 679 scenarios of
 `fzf/uitest`: the three layouts, `--multi`, headers and footer, `--info`, colour schemes and `--color`, `--height`,
 `--wrap` and `--wrap=word` (`--wrap-sign`, `toggle-wrap`, paging by lines), lines with newlines (`--read0`,
 `--no-multi-line`, `--marker-multi-line`, `toggle-multi-line`), `--raw` (`toggle-raw`, `--gutter-raw`, `up-match`), `--border` (every shape, `--border-label` and its position, `line` under `--height`), `--list-border`, `--input-border`,
 `--header-border`, `--footer-border` and `--preview-label` with their labels (and the `change-`/`transform-` actions for them), `--style=default|minimal|full`, `--margin`, `--padding`,
+`--history` and `--history-size` (CTRL-P/CTRL-N, `prev-history`, `next-history`, the file as the original writes it),
 `--walker`, `--walker-root` and `--walker-skip` (the built-in walker, also under `-f`), `--bash`, `--zsh` and `--fish`
 (the scripts of the original; CTRL-T, CTRL-R and ALT-C of the bash one were driven in a private shell), `--expect`, `--select-1`, `--exit-0`, `--accept-nth`, line editing, the mouse, `--preview` with
 `--preview-window`
@@ -33,9 +34,9 @@ It does not replace the installed `fzf` yet. The interface does what the origina
 and `--bind` with its events, `reload`, `execute`, `become`, the `transform` actions, `--disabled` and `--no-input`.
 
 Options that need what is not ported (`--header-lines-border`, `--gap`,
-`--track`, `--history`, `--listen`) are refused by name, and so are bindings that need it: `bg-transform-*-label`,
+`--track`, `--listen`) are refused by name, and so are bindings that need it: `bg-transform-*-label`,
 `change-nth`, `change-with-nth`, `change-header-lines`, the info command, tracking, jumping,
-history, the `bg-` transforms, `sigstop` and the events `every`, `click-header` and `click-footer`. Image protocols in
+the `bg-` transforms, `sigstop` and the events `every`, `click-header` and `click-footer`. Image protocols in
 the preview are not ported.
 
 On one machine (12 threads, 1,000,000 paths of 28 MB, 2026-12-05) filter mode took 14-66 ms where the original took
@@ -46,7 +47,7 @@ In the interface, on the same 1,000,000 paths, the whole list stood after 35-110
 and 223-256 MB. Keys over 250,000 long log lines are the close case: some of them the original answers sooner.
 `fzf/latency` repeats it; the machine was not idle, so single times spread widely.
 
-Regular expression delimiters (`-d '[:/]'`, `-d '\\s+'`) run on a small engine of our own (`fzf/src/regex.rs`) for the syntax
+Regular expression delimiters (`-d '[:/]'`, `-d '\s+'`) run on a small engine of our own (`fzf/src/regex.rs`) for the syntax
 Go's `regexp` has that delimiters use; a pattern outside it is plain text, as in the original. `--with-nth` takes
 templates too (`--with-nth='{2}:{1}'`), except `{n}` in them, which is refused with a message.
 

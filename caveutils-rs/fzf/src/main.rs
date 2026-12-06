@@ -5,6 +5,7 @@ mod ansi;
 mod bind;
 mod draw;
 mod frame;
+mod history;
 mod items;
 mod keys;
 mod matcher;

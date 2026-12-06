@@ -209,6 +209,9 @@ pub struct Opts {
     pub with_nth: Vec<Field>,
     /// `--with-nth` written as a template with fields in braces.
     pub with_template: Option<Vec<Part>>,
+    /// The file of `--history` and the most entries it keeps.
+    pub history: Option<String>,
+    pub history_size: usize,
     pub delim: Delim,
     pub filter: Option<Vec<u8>>,
     pub print_query: bool,
@@ -238,7 +241,7 @@ Other:     -f/--filter --print-query --accept-nth --read0 --print0 --ansi
 Not in fzf: --typos: a word of 5 characters or more written without ' ^ $ ! is also found with a mistake in it
            (a character wrong, missing, added, or two swapped), of 9 or more with two
 
-Not ported yet: {n} in --with-nth --header-lines-border --gap --track --history --listen";
+Not ported yet: {n} in --with-nth --header-lines-border --gap --track --listen";
 
 #[derive(Clone, Copy)]
 enum Arg {
@@ -506,6 +509,8 @@ impl Opts {
             nth: Vec::new(),
             with_nth: Vec::new(),
             with_template: None,
+            history: None,
+            history_size: 1000,
             delim: Delim::Awk,
             filter: None,
             print_query: false,
@@ -726,7 +731,10 @@ impl Opts {
             "walker-root" if !negated => self.walker.roots = vec![value.to_vec()],
             "walker-skip" if !negated => self.walker.skip = value.split(|&b| b == b',').filter(|n| !n.is_empty()).map(<[u8]>::to_vec).collect(),
             "gap" => self.refuse("gap", !negated),
-            "history" => self.refuse("history", !negated),
+            "history" => self.history = (!negated).then(|| text.clone().into_owned()),
+            "history-size" if !negated => {
+                self.history_size = text.parse().ok().filter(|&n| n >= 1).ok_or("history max must be a positive integer")?;
+            }
             "hints" => self.refuse("hints", !negated),
             "listen" => self.refuse("listen", !negated),
             "raw" => self.raw = !negated,
@@ -836,6 +844,13 @@ impl Opts {
             }
         }
         self.trace = self.criteria[1..].iter().any(|c| matches!(c, Crit::Chunk | Crit::Pathname));
+        if self.history.is_some() {
+            // CTRL-P and CTRL-N walk through the history unless they were given something to do
+            for (key, kind) in [('p', Kind::PrevHistory), ('n', Kind::NextHistory)] {
+                let trigger = bind::key(crate::keys::Code::Char(key), crate::keys::CTRL);
+                self.binds.entry(trigger).or_insert_with(|| vec![bind::Action::new(kind)]);
+            }
+        }
         self.keymap = bind::merged(&self.binds);
         self.toggle_sort = self.binds.values().flatten().any(|a| a.kind == Kind::ToggleSort);
         if let Some(list) = self.keymap.get_mut(&Trigger::Event(bind::Event::Start)) {

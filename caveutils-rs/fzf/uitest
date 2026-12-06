@@ -727,6 +727,17 @@ S = {
     "tpl-regex": ("a:b/c\nd:e/f\n", ["-d", "[:/]", "--with-nth={3}.{2}.{1}"], [], (40, 10)),
     "tpl-ansi": ("\x1b[31mred\x1b[0m,b\n", ["--ansi", "-d", ",", "--with-nth={2} {1}"], [], (40, 10)),
     "tpl-unicode": ("üñí,çödé\n", ["-d", ",", "--with-nth={2}→{1}"], [], (40, 10)),
+    "hist-prev": ("a\nb\n", ["%h=one\ntwo\nthree\n", "--history=h"], [['C-p'],['C-p'],['C-p'],['C-p'],['C-n']], (40, 10)),
+    "hist-accept": ("a\nb\n", ["%h=one\ntwo\nthree\n", "--history=h"], [['=b'],['Enter']], (40, 10)),
+    "hist-empty": ("a\nb\n", ["%h=", "--history=h"], [['C-p'],['=a'],['Enter']], (40, 10)),
+    "hist-edit": ("a\nb\n", ["%h=one\ntwo\nthree\n", "--history=h"], [['=xy'],['C-p'],['C-p'],['=Z'],['C-n'],['C-n'],['C-p']], (40, 10)),
+    "hist-size": ("a\nb\n", ["%h=one\ntwo\nthree\n", "--history=h", "--history-size=3"], [['=q'],['Enter']], (40, 10)),
+    "hist-abort": ("a\nb\n", ["%h=one\ntwo\nthree\n", "--history=h"], [['=q'],['C-c']], (40, 10)),
+    "hist-query": ("a\nb\n", ["%h=one\ntwo\nthree\n", "--history=h", "--print-query"], [['=b'],['Enter']], (40, 10)),
+    "hist-bind": ("a\nb\n", ["%h=one\ntwo\nthree\n", "--history=h", "--bind=ctrl-p:up,alt-p:prev-history,alt-n:next-history"], [['M-p'],['M-p'],['M-n'],['C-p']], (40, 10)),
+    "hist-noexist": ("a\nb\n", ["--history=h"], [['=b'],['Enter']], (40, 10)),
+    "hist-size0": ("a\nb\n", ["--history=h", "--history-size=0"], [], (40, 10)),
+    "hist-dups": ("a\nb\n", ["%h=b\nb\n", "--history=h"], [['=b'],['Enter']], (40, 10)),
     "frame-resize": (FRUIT, ["--border", "--margin=1", "--padding=1"], [["@30x8"], ["@80x24"]]),
 }
 
@@ -812,7 +823,12 @@ def run(terminals, binary, name):
     with open(os.path.join(d, "in"), "w") as f:
         f.write(data)
     exports = "".join(f"export {shlex.quote(a[1:])}\n" for a in args if a.startswith("$"))
-    command = " ".join(shlex.quote(a) for a in [binary, *(a for a in args if not a.startswith("$"))])
+    # "%NAME=TEXT" makes a file of that name in the folder of the run; what is in it at the end is part of the result
+    files = [a[1:].split("=", 1) for a in args if a.startswith("%")]
+    for fname, content in files:
+        with open(os.path.join(d, fname), "w") as f:
+            f.write(content)
+    command = " ".join(shlex.quote(a) for a in [binary, *(a for a in args if not a.startswith(("$", "%")))])
     with open(os.path.join(d, "sh"), "w") as f:
         # two lines above, so that --height has something to leave on the screen
         f.write(f"{exports}cd {shlex.quote(d)}\necho before one; echo before two\n"
@@ -862,7 +878,7 @@ def run(terminals, binary, name):
         # where the cursor is matters only while it is shown
         states.append((rows, None if ended or cursor.endswith("hidden") else cursor))
     read = lambda n: open(os.path.join(d, n), "rb").read() if os.path.exists(os.path.join(d, n)) else None
-    result = (read("code"), read("out"), read("err") if read("code") == b"2\n" else None)
+    result = (read("code"), read("out"), read("err") if read("code") == b"2\n" else None, *(read(n) for n, _ in files))
     terminals.kill(session)
     return states, result
 

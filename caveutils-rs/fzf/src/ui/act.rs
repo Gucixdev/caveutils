@@ -252,6 +252,14 @@ impl Ui {
                 }
             }
             K::Put => self.insert(arg.chars()),
+            K::PrevHistory | K::NextHistory => {
+                let now: String = self.query.iter().collect();
+                if let Some(history) = &mut self.history {
+                    history.override_current(&now);
+                    let text = if kind == K::PrevHistory { history.previous() } else { history.next() };
+                    self.set_query(&text);
+                }
+            }
 
             K::Abort => return Some(Outcome::Abort),
             K::Accept => return Some(self.accept()),

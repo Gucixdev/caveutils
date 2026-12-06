@@ -145,6 +145,8 @@ pub struct Ui {
     pending: Option<Pending>,
     /// The command of the last `reload`, and whether it failed.
     reloaded: String,
+    /// The queries of earlier runs, with `--history`.
+    history: Option<crate::history::History>,
     failed: bool,
     /// `--preview-window` as it was given: `change-preview-window` starts from it.
     initial_window: PreviewWindow,
@@ -693,6 +695,15 @@ impl Ui {
 
     /// What goes to standard output at the end. With `lines` the chosen lines, or else the current one, are among it;
     /// returns whether there was any.
+    /// Keeps the query in the history file, as the original does when a line is accepted.
+    fn remember(&mut self) -> io::Result<()> {
+        let query: String = self.query.iter().collect();
+        match &mut self.history {
+            Some(history) => history.append(&query),
+            None => Ok(()),
+        }
+    }
+
     fn print(&mut self, expected: Option<String>, lines: bool, out: &mut impl Write) -> io::Result<bool> {
         let opts = self.opts.clone();
         let end: &[u8] = if opts.print0 { b"\0" } else { b"\n" };
@@ -1093,6 +1104,10 @@ pub fn run(opts: Opts) -> Result<ExitCode, String> {
         running: None,
         pending: None,
         reloaded: String::new(),
+        history: match &opts.history {
+            Some(path) => Some(crate::history::History::open(path, opts.history_size)?),
+            None => None,
+        },
         failed: false,
         initial_window: opts.preview_window.clone(),
         opts: opts.clone(),
@@ -1121,8 +1136,8 @@ pub fn run(opts: Opts) -> Result<ExitCode, String> {
             let error = command.exec();
             return Err(format!("become: {error}"));
         }
-        Outcome::Query => ui.print(None, false, &mut io::stdout().lock()).map(|_| true),
-        Outcome::Accept(expected) => ui.print(expected, true, &mut io::stdout().lock()),
+        Outcome::Query => ui.remember().and_then(|_| ui.print(None, false, &mut io::stdout().lock()).map(|_| true)),
+        Outcome::Accept(expected) => ui.remember().and_then(|_| ui.print(expected, true, &mut io::stdout().lock())),
     };
     match written {
         Ok(any) => Ok(ExitCode::from(if any { 0 } else { 1 })),
