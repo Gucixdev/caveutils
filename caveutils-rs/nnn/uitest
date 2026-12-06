@@ -17,7 +17,7 @@ Two files that hash to one slot of the C line cache are counted over and over: t
 ending that is not counted, and a run in which the C total stays incomplete is tried again.
 Not ported on purpose: C makes the missing directories of a path it is given.
 """
-import importlib.machinery, importlib.util, os, re, shlex, stat, sys, time
+import hashlib, importlib.machinery, importlib.util, os, re, shlex, shutil, stat, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -32,7 +32,7 @@ _loader.exec_module(base)
 
 # both programs put the terminal into the application mode of the arrows
 KEYS = {"Up": "\x1bOA", "Down": "\x1bOB", "Right": "\x1bOC", "Left": "\x1bOD", "Home": "\x1bOH", "End": "\x1bOF",
-        "PageUp": "\x1b[5~", "PageDown": "\x1b[6~", "Enter": "\r", "BS": "\x7f", "Esc": "\x1b", "Space": " "}
+        "PageUp": "\x1b[5~", "PageDown": "\x1b[6~", "Enter": "\r", "BS": "\x7f", "Esc": "\x1b", "Space": " ", "Delete": "\x1b[3~"}
 
 def key_bytes(name):
     return KEYS[name] if name in KEYS else base.key_bytes(name)
@@ -103,7 +103,18 @@ def odd(tree):
     os.makedirs(deep)
     write(os.path.join(deep, "bottom"), 5)
 
-TREES = {"plain": plain, "many": many, "odd": odd}
+def ops(tree):
+    """Two directories with a file of one name each, and what is needed to copy, move, trash and rename."""
+    for d in ("a/dir", "b", "locked", "empty_dir"):
+        os.makedirs(os.path.join(tree, d))
+    for name, text in [("a/same", "from a\n"), ("b/same", "from b, which is longer\n"), ("a/only", "only a\n"), ("a/dir/x", "x\n"),
+                       ("b/other", "o\n"), ("top1", "1\n"), ("top2", "22\n"), ("top3", "333\n"), ("with space", "s\n"),
+                       ("it's", "q\n"), ("locked/inside", "i\n")]:
+        write(os.path.join(tree, name), len(text), text)
+    os.symlink("top1", os.path.join(tree, "toplink"))
+    os.chmod(os.path.join(tree, "locked"), 0o555)
+
+TREES = {"plain": plain, "many": many, "odd": odd, "ops": ops}
 ALIAS = "-Hdiu"
 
 def down(n):
@@ -225,6 +236,46 @@ S = {
     "select-many": ("many", [ALIAS], [["a"], down(30), ["Space"], ["A"], ["Enter"], ["a"], ["Left"], ["a"]]),
     "select-quit": ("plain", [ALIAS], [["Space"], ["q"]]),
     "select-quit-failing": ("plain", [ALIAS], [["Space"], ["Enter"], ["a"], ["Q"]]),
+
+    "ops-trash": ("ops", [ALIAS], [["j"] * 5, ["x"], ["y"], ["x"], ["n"], ["x"], ["Esc"], ["j"], ["x"], ["Enter"]]),
+    "ops-trash-last": ("ops", [ALIAS], [["G"], ["x"], ["y"], ["x"], ["y"]]),
+    "ops-trash-dir": ("ops", [ALIAS], [["x"], ["y"], ["x"], ["y"]]),
+    "ops-trash-keys": ("ops", [ALIAS], [["j"] * 6, ["C-x"], ["y"], ["Delete"], ["j"], ["x"], ["q"], ["x"], ["y"]]),
+    "ops-trash-filtered": ("ops", [ALIAS], [["/"], ["t"], ["o"], ["p"], ["Esc"], ["j"], ["x"], ["y"], ["x"], ["y"]]),
+    "ops-rm": ("ops", [ALIAS], [["j"] * 5, ["X"], ["y"], ["X"], ["n"]]),
+    "ops-rm-ask": ("ops", [ALIAS], [["j"] * 5, ["X"], ["Enter"], ["y"], ["Enter"], ["X"], ["Space"]]),
+    "ops-rm-dir": ("ops", [ALIAS], [["X"], ["y"], ["X"], ["y"]]),
+    "ops-rm-nofile": ("ops", [ALIAS], [["j"] * 5, ["X"], ["y"], ["X"], ["y"]]),
+    "ops-trash-rm": ("ops", [ALIAS, "$-NNN_TRASH"], [["j"] * 5, ["x"], ["y"], ["x"], ["n"]]),
+    "ops-trash-select": ("ops", [ALIAS], [["j"] * 5, ["Space"], ["j"], ["Space"], ["x"], ["y"]]),
+    "ops-trash-select-no": ("ops", [ALIAS], [["j"] * 5, ["Space"], ["j"], ["Space"], ["x"], ["n"], ["x"], ["y"]]),
+    "ops-trash-which": ("ops", ["-Hdi"], [["j"] * 5, ["Space"], ["j"], ["Space"], ["x"], ["c"], ["y"], ["x"], ["s"], ["y"]]),
+    "ops-trash-which-other": ("ops", ["-Hdi"], [["j"] * 5, ["Space"], ["x"], ["q"], ["x"], ["Esc"], ["x"]]),
+    "ops-rm-select": ("ops", [ALIAS], [["j"] * 5, ["Space"], ["j"], ["Space"], ["X"], ["y"]]),
+    "ops-rm-select-ask": ("ops", [ALIAS], [["j"] * 5, ["Space"], ["j"], ["Space"], ["X"], ["Enter"], ["y"], ["Enter"]]),
+    "ops-rm-many": ("many", [ALIAS], [["a"], ["X"], ["y"], ["y"]]),
+    "ops-trash-many": ("many", [ALIAS], [["a"], ["x"], ["y"]]),
+    "ops-copy": ("ops", [ALIAS], [["Enter"], ["Space"], ["Left"], ["p"], ["Enter"]]),
+    "ops-copy-two": ("ops", [ALIAS], [["Enter"], ["a"], ["Left"], ["p"], ["Enter"], ["n"]]),
+    "ops-copy-over": ("ops", [ALIAS], [["j"], ["Enter"], ["j"], ["Space"], ["Left"], ["j"], ["j"], ["Enter"], ["Left"], ["p"], ["y"]]),
+    "ops-copy-dir": ("ops", [ALIAS], [["Enter"], ["Space"], ["Left"], ["j"], ["j"], ["Enter"], ["Left"], ["p"], ["Enter"]]),
+    "ops-move": ("ops", [ALIAS], [["Enter"], ["Space"], ["Left"], ["v"], ["Enter"]]),
+    "ops-move-two": ("ops", [ALIAS], [["Enter"], ["a"], ["Left"], ["v"], ["Enter"]]),
+    "ops-move-over": ("ops", [ALIAS], [["Enter"], ["j"], ["Space"], ["Left"], ["j"], ["Enter"], ["Left"], ["v"], ["n"]]),
+    "ops-rename": ("ops", [ALIAS], [["j"] * 5, ["C-r"], list("new"), ["Enter"]]),
+    "ops-rename-edit": ("ops", [ALIAS], [["j"] * 5, ["C-r"], ["Left"], ["Left"], ["BS"], list("XY"), ["C-a"], ["Delete"], ["C-e"], ["Enter"]]),
+    "ops-rename-keys": ("ops", [ALIAS], [["j"] * 5, ["C-r"], ["C-w"], list("ab cd"), ["C-w"], ["C-u"], list("kept"), ["C-a"], ["C-k"], list("zz"), ["Enter"]]),
+    "ops-rename-cancel": ("ops", [ALIAS], [["j"] * 5, ["C-r"], ["Esc"], ["C-r"], ["C-l"], ["Enter"], ["C-r"], ["C-d"]]),
+    "ops-rename-same": ("ops", [ALIAS], [["j"] * 5, ["C-r"], ["Enter"], ["Esc"], ["C-r"], ["Enter"], list("dup"), ["Enter"]]),
+    "ops-rename-over": ("ops", [ALIAS], [["j"] * 5, ["C-r"], ["C-u"], list("top2"), ["Enter"], ["n"], ["C-r"], ["C-u"], list("top2"), ["Enter"], ["y"]]),
+    "ops-rename-in": ("ops", [ALIAS], [["j"] * 5, ["C-r"], ["C-u"], list("a/moved"), ["Enter"], ["C-r"], ["C-u"], list("../x"), ["Enter"]]),
+    "ops-rename-dir": ("ops", [ALIAS], [["C-r"], ["C-u"], list("renamed"), ["Enter"], ["C-r"], ["C-u"], list("zzz/q"), ["Enter"]]),
+    "ops-rename-special": ("ops", [ALIAS], [["j"] * 4, ["C-r"], ["C-e"], list("é中"), ["Enter"], ["C-r"], ["C-u"], list("a'b c"), ["Enter"]]),
+    "ops-rename-slash": ("ops", [ALIAS], [["j"] * 5, ["C-r"], ["C-e"], list("/"), ["Enter"], ["C-r"], ["C-u"], ["Enter"]]),
+    "ops-rename-narrow": ("ops", [ALIAS], [["j"] * 5, ["C-r"], list("abcdefghijklmnopqrstuvwxyz"), ["Left"], ["Left"], ["C-a"]], (30, 20)),
+    "ops-rename-filter": ("ops", [ALIAS], [["/"], ["t"], ["o"], ["p"], ["Esc"], ["j"], ["C-r"], ["C-u"], list("filtered"), ["Enter"]]),
+    "ops-rename-empty": ("ops", [ALIAS], [["j"] * 2, ["Enter"], ["C-r"], ["x"]]),
+    "ops-rename-locked": ("ops", [ALIAS], [["j"] * 3, ["Enter"], ["C-r"], ["C-u"], list("nope"), ["Enter"], ["C-r"], ["C-u"], list("../moved"), ["Enter"]]),
 }
 
 SHELL_LINE = ("quit", "quit-failing", "quit-cd", "quit-cd-file", "quit-quoted", "escape-twice", "escape-alt")
@@ -238,19 +289,70 @@ def fill(word, places):
         word = word.replace(mark, value)
     return word
 
+def unlock(root):
+    """What a scenario made unreadable or unwritable can be removed again."""
+    for dirpath, dirs, files in os.walk(root):
+        os.chmod(dirpath, 0o700)
+        for name in dirs:
+            if not os.path.islink(os.path.join(dirpath, name)):
+                os.chmod(os.path.join(dirpath, name), 0o700)
+        if dirs or files:
+            os.chmod(dirpath, 0o700)
+    for dirpath, dirs, files in os.walk(root):
+        for name in dirs:
+            path = os.path.join(dirpath, name)
+            if not os.path.islink(path):
+                os.chmod(path, 0o700)
+
 def lay_out(terminals, name):
-    """The tree of a scenario, the same for both programs."""
-    d = os.path.join(terminals.dir, "sides")
-    os.mkdir(d)
-    tree = os.path.join(terminals.dir, "w/home/tree")
+    """The tree of a scenario: made anew for each program, so that what one does to it is not seen by the other."""
+    root = os.path.join(terminals.dir, "w")
+    if os.path.exists(root):
+        unlock(root)
+        shutil.rmtree(root)
+    tree = os.path.join(root, "home/tree")
     os.makedirs(tree)
     TREES[S[name][0]](tree)
-    settle_times(os.path.join(terminals.dir, "w"))
+    settle_times(root)
+    return tree
+
+def sides_dir(terminals):
+    d = os.path.join(terminals.dir, "sides")
+    os.mkdir(d)
     opener = os.path.join(d, "opener")
     with open(opener, "w") as f:
         f.write('#!/bin/sh\nprintf "%s\\n" "$@" >> "$OPENED"\n')
     os.chmod(opener, 0o755)
-    return d, tree
+    return d
+
+def files_state(tree, data):
+    """What the tree holds and what the trash holds: names, modes, links and contents (not times)."""
+    lines = []
+    for top, label in ((tree, "tree"), (data, "trash")):
+        for dirpath, dirs, files in os.walk(top):
+            dirs.sort()
+            for n in sorted(dirs + files):
+                path = os.path.join(dirpath, n)
+                try:
+                    info = os.lstat(path)
+                except OSError:
+                    continue
+                if stat.S_ISLNK(info.st_mode):
+                    what = "-> " + os.readlink(path)
+                elif stat.S_ISDIR(info.st_mode):
+                    what = "dir"
+                elif stat.S_ISREG(info.st_mode):
+                    try:
+                        body = open(path, "rb").read()
+                    except OSError:
+                        body = b"?"
+                    if path.endswith(".trashinfo"):
+                        body = re.sub(rb"DeletionDate=[^\n]*", b"DeletionDate=#", body)
+                    what = "file " + hashlib.sha1(body).hexdigest()[:10] + (" " + body.decode("utf-8", "replace").replace("\n", "|") if path.endswith(".trashinfo") else "")
+                else:
+                    what = "other"
+                lines.append(f"{label}/{os.path.relpath(path, top)} {info.st_mode & 0o7777:o} {what}")
+    return "\n".join(lines)
 
 def mask(rows):
     """The clock, the date and the free space change on their own."""
@@ -259,6 +361,13 @@ def mask(rows):
         for found in re.finditer(pattern, line):
             for x in range(*found.span()):
                 rows[0][x] = ("#", rows[0][x][1])
+    # a directory that was changed has the time of now
+    for row in rows[1:]:
+        text = "".join(c if c else "\0" for c, _ in row)
+        # and a tree made anew for each program has other inode numbers
+        for found in [*re.finditer(r"\b202[6-9]-\d\d-\d\d( \d\d:\d\d(:\d\d)?)?", text), *re.finditer(r"(?<= )\d+-\d{4,}(?= *$)", text)]:
+            for x in range(*found.span()):
+                row[x] = ("#", row[x][1])
     return rows
 
 def run(terminals, binary, name, d, tree, side):
@@ -267,12 +376,16 @@ def run(terminals, binary, name, d, tree, side):
     config = os.path.join(d, f"{side}.config")
     os.makedirs(config)
     places = {"TREE": tree, "OPENER": os.path.join(d, "opener"), "LASTD": os.path.join(d, f"{side}.lastd")}
-    env = {"HOME": os.path.dirname(tree), "XDG_CONFIG_HOME": config, "TZ": "UTC", "LC_ALL": "C.UTF-8",
+    data = os.path.join(d, f"{side}.data")
+    env = {"HOME": os.path.dirname(tree), "XDG_CONFIG_HOME": config, "XDG_DATA_HOME": data, "TZ": "UTC", "LC_ALL": "C.UTF-8",
            "NNN_COLORS": "2136", "NNN_FCOLORS": "c1e2272e006033f7c6d6abc4", "NNN_TRASH": "2",
            "OPENED": os.path.join(d, f"{side}.opened")}
-    env.update((k, fill(v, places)) for k, v in (a[1:].split("=", 1) for a in args if a.startswith("$")))
+    unset = [a[2:] for a in args if a.startswith("$-")]
+    for name_ in unset:
+        env.pop(name_, None)
+    env.update((k, fill(v, places)) for k, v in (a[1:].split("=", 1) for a in args if a.startswith("$") and not a.startswith("$-")))
     words = [binary, *(fill(a, places) for a in args if not a.startswith("$"))]
-    command = " ".join(["env", *(shlex.quote(f"{k}={v}") for k, v in env.items()), *map(shlex.quote, words)])
+    command = " ".join(["env", *(f"-u {n}" for n in unset), *(shlex.quote(f"{k}={v}") for k, v in env.items()), *map(shlex.quote, words)])
     code = os.path.join(d, f"{side}.code")
     script = os.path.join(d, f"{side}.sh")
     with open(script, "w") as f:
@@ -301,7 +414,7 @@ def run(terminals, binary, name, d, tree, side):
     for step in [None, *steps]:
         if step is not None:
             if os.path.exists(code):
-                states.append(("ended before its keys", None, None))
+                states.append(("ended before its keys", None, None, None))
                 break
             for key in step:
                 if key.startswith("@") and len(key) > 1:
@@ -314,12 +427,13 @@ def run(terminals, binary, name, d, tree, side):
         screen, cursor, ended = settle()
         selection = os.path.join(config, "nnn/.selection")
         selected = open(selection, "rb").read() if os.path.exists(selection) else None
+        files = files_state(tree, data) if S[name][0] in ("ops", "many") else ""
         if ended and name not in PRINTS:
             # what is left on the screen after the program is not compared
-            states.append(("ended", None, selected))
+            states.append(("ended", None, selected, files))
             continue
         rows = mask(base.cells(screen, width, height))
-        states.append((rows, None if cursor.endswith("hidden") else cursor, selected))
+        states.append((rows, None if cursor.endswith("hidden") else cursor, selected, files))
     if os.path.exists(code):
         time.sleep(0.2)
     read = lambda n: open(os.path.join(d, f"{side}.{n}"), "rb").read() if os.path.exists(os.path.join(d, f"{side}.{n}")) else None
@@ -338,6 +452,9 @@ def explain(name, ours, theirs):
         at = f"after step {i} {steps[i]!r}" if i else "at the start"
         if a[2] != b[2]:
             return f"{at}: selection file ours {a[2]!r}\n        theirs {b[2]!r}"
+        if a[3] != b[3]:
+            ours_, theirs_ = a[3].split("\n"), b[3].split("\n")
+            return f"{at}: files\n" + "\n".join([f"  only ours   {l}" for l in ours_ if l not in theirs_][:5] + [f"  only theirs {l}" for l in theirs_ if l not in ours_][:5])
         if isinstance(a[0], str) or isinstance(b[0], str):
             if a != b:
                 return f"{at}: ours {a[0] if isinstance(a[0], str) else 'still runs'}, theirs {b[0] if isinstance(b[0], str) else 'still runs'}"
@@ -367,13 +484,15 @@ def explain(name, ours, theirs):
 def play(name, programs):
     terminals = base.Terminals()
     try:
-        d, tree = lay_out(terminals, name)
-        try:
-            return [run(terminals, binary, name, d, tree, side) for side, binary in programs]
-        finally:
-            closed = os.path.join(tree, "closed")
-            if os.path.isdir(closed):
-                os.chmod(closed, 0o700)
+        d = sides_dir(terminals)
+        out = []
+        for side, binary in programs:
+            tree = lay_out(terminals, name)
+            try:
+                out.append(run(terminals, binary, name, d, tree, side))
+            finally:
+                unlock(os.path.join(terminals.dir, "w"))
+        return out
     finally:
         terminals.close()
 
@@ -388,17 +507,23 @@ def compare(name):
         theirs, ours = play(name, [("c", C), ("r", RS)])
         if not stuck(theirs):
             break
-    return name, explain(name, ours, theirs)
+    # a scenario of file operations in which the C side changed nothing proves little: say so
+    inert = S[name][0] == "ops" and all(state[3] == theirs[0][0][3] for state in theirs[0])
+    return name, explain(name, ours, theirs), inert
 
 def main():
     if sys.argv[1:2] == ["--show"]:
         binary, name = sys.argv[2], sys.argv[3]
         [(states, result)] = play(name, [("s", {"rs": RS, "c": C}.get(binary, binary))])
-        for i, (rows, cursor, selected) in enumerate(states):
+        before = None
+        for i, (rows, cursor, selected, files) in enumerate(states):
             print(f"--- {name} state {i} {([None, *S[name][2]])[i] or ''}")
             print(rows if isinstance(rows, str) else "\n".join(base.text(rows)))
             if selected is not None:
                 print("selection file:", selected)
+            if files != before and S[name][0] == "ops":
+                print("files:\n  " + (files or "").replace("\n", "\n  "))
+            before = files
         print("--- code, lastd, opened:", result)
         return 0
     for binary in (C, RS):
@@ -408,7 +533,9 @@ def main():
     names = [n for n in S if not sys.argv[1:] or any(w in n for w in sys.argv[1:])]
     failed = 0
     with ThreadPoolExecutor(6) as pool:
-        for name, why in pool.map(compare, names):
+        for name, why, inert in pool.map(compare, names):
+            if inert:
+                print(f"note {name}: the C side changed no file", flush=True)
             if why:
                 failed += 1
                 print(f"FAIL {name}\n{why}", flush=True)

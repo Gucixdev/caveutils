@@ -10,6 +10,7 @@ use crate::filter;
 use crate::format;
 use crate::grid::{Grid, Style};
 use crate::lines::Lines;
+use crate::ops::{Ask, Line};
 use crate::sys;
 use crate::width::width;
 use crate::{App, HINT_ROWS};
@@ -487,6 +488,17 @@ fn draw_prompt(grid: &mut Grid, app: &mut App) -> Option<(usize, usize)> {
     Some(end)
 }
 
+/// The line of rename after its prompt: the text in the window of the row, and where the caret is.
+fn draw_line(grid: &mut Grid, line: &Line, style: Style) -> Option<(usize, usize)> {
+    let last = grid.rows.checked_sub(HINT_ROWS as usize + 1)?;
+    let x = crate::width::text_width(line.prompt);
+    grid.clear_from(last as isize, x);
+    let (text, column) = line.shown(grid.columns);
+    let end = grid.flow((last, x), &text, style);
+    // curses refuses to move beyond the row: the caret stays where the text ended
+    Some(if column < grid.columns { (last, column) } else { end })
+}
+
 /// Draws the whole screen; returns where the cursor of the terminal is to be seen.
 pub fn draw(grid: &mut Grid, app: &mut App) -> Option<(usize, usize)> {
     let rows = app.listed_rows(grid.rows);
@@ -496,7 +508,12 @@ pub fn draw(grid: &mut Grid, app: &mut App) -> Option<(usize, usize)> {
         draw_list(grid, app);
     }
     match &app.typing {
-        None => draw_status(grid, app),
+        None => {
+            draw_status(grid, app);
+            if let Some(Ask::Line(line)) = &app.ask {
+                return draw_line(grid, line, app.colours.current());
+            }
+        }
         Some(prompt) => {
             if prompt.before.is_some() {
                 draw_status(grid, app);

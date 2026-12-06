@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 pub struct Selection {
@@ -77,6 +77,37 @@ impl Selection {
         if self.paths.is_empty() { self.clear() } else { Ok(()) }
     }
 
+    /// Lets go of one path, which may be picked or not.
+    pub fn remove(&mut self, path: &[u8]) -> io::Result<()> {
+        if !self.known.remove(path) {
+            return Ok(());
+        }
+        self.paths.retain(|p| p != path);
+        if self.paths.is_empty() { self.clear() } else { self.write() }
+    }
+
+    /// Something below the directory `dir` is picked.
+    pub fn holds_inside(&self, dir: &[u8]) -> bool {
+        let below = [dir, b"/"].concat();
+        self.paths.iter().any(|p| p.starts_with(&below))
+    }
+
+    /// The file, which the commands that work on the selection read.
+    pub fn file(&self) -> Option<&Path> {
+        self.file.as_deref()
+    }
+
+    /// What the file holds: also what another nnn put there.
+    pub fn stored(&self) -> Vec<Vec<u8>> {
+        let Some(text) = self.file.as_ref().and_then(|f| fs::read(f).ok()) else { return Vec::new() };
+        text.split(|&b| b == 0).filter(|p| !p.is_empty()).map(<[u8]>::to_vec).collect()
+    }
+
+    /// The file is not there or holds nothing.
+    pub fn file_empty(&self) -> bool {
+        self.file.as_ref().and_then(|f| fs::metadata(f).ok()).is_none_or(|info| info.len() == 0)
+    }
+
     /// The paths with `separator` between them.
     pub fn joined(&self, separator: u8) -> Vec<u8> {
         self.paths.join(&separator)
@@ -123,5 +154,18 @@ mod tests {
         selection.toggle(b"/a".to_vec()).expect("no file");
         selection.toggle(b"/a".to_vec()).expect("no file");
         assert!(!selection.on);
+    }
+
+    #[test]
+    fn letting_go_of_one_and_looking_inside() {
+        let mut selection = Selection::default();
+        selection.add(paths(&["/d/x", "/e", "/dd/y"]).into_iter()).expect("no file");
+        assert!(selection.holds_inside(b"/d") && !selection.holds_inside(b"/e") && !selection.holds_inside(b"/x"));
+        selection.remove(b"/e").expect("no file");
+        selection.remove(b"/never").expect("no file");
+        assert_eq!(selection.joined(b' '), b"/d/x /dd/y");
+        selection.remove(b"/d/x").expect("no file");
+        selection.remove(b"/dd/y").expect("no file");
+        assert!(selection.count() == 0 && !selection.on);
     }
 }

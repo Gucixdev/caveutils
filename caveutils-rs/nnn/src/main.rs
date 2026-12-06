@@ -8,6 +8,7 @@ mod format;
 mod grid;
 mod keys;
 mod lines;
+mod ops;
 mod selection;
 mod sys;
 #[allow(dead_code)]
@@ -16,6 +17,7 @@ mod term;
 #[allow(dead_code)]
 #[path = "../../fzf/src/width.rs"]
 mod width;
+mod trash;
 mod view;
 
 use std::ffi::{OsStr, OsString};
@@ -34,6 +36,7 @@ use filter::Filter;
 use grid::Grid;
 use keys::Key;
 use lines::{Counter, Lines};
+use ops::{Ask, Job, Op};
 use selection::Selection;
 use view::Colours;
 
@@ -52,14 +55,14 @@ const USAGE: &str = "usage: nnn [-HdiRuV] [path]
   -d  detail columns
   -i  what the hovered file is, as `file` says it
   -R  do not go around at the ends of the list
-  -u  accepted for the C version's sake; no file operation uses the selection yet
+  -u  a file operation asks about the selection only when nothing is picked in this run
   -V  version
-This is a port in progress: the list, moving around, the filter and the selection. NNN_OPENER, NNN_TMPFILE, NNN_COLORS, NNN_FCOLORS, NNN_BAR and
-NNN_CAPTION and NNN_SEL are read as by the C version.";
+This is a port in progress: the list, moving around, the filter, the selection and trash, remove, copy, move and rename (x X p v ^R). NNN_OPENER, NNN_TMPFILE, NNN_COLORS, NNN_FCOLORS, NNN_BAR and
+NNN_CAPTION, NNN_SEL and NNN_TRASH are read as by the C version.";
 
 /// Keys of the C version that do nothing here yet.
-const NOT_YET: &str = "?!*:;=>]0'123456789BEJPRTXbcefoprstuvwxz";
-const NOT_YET_CTRL: &str = "fnopqrtvwxj";
+const NOT_YET: &str = "?!*:;=>]0'123456789BEJPRTbcefoprstuwz";
+const NOT_YET_CTRL: &str = "fnoqtwj";
 
 pub struct App {
     directory: PathBuf,
@@ -75,12 +78,22 @@ pub struct App {
     /// Escape was the last key: another one quits.
     escaped: bool,
     selection: Selection,
+    /// A question or a line that waits for keys.
+    ask: Option<Ask>,
+    /// A command for the terminal, which the main loop runs.
+    job: Option<Job>,
+    /// With a selection made here, operations use it without asking which.
+    prefer_selection: bool,
+    /// `NNN_TRASH` is set: x trashes.
+    trash: bool,
     cursor: Cursor,
     shown: Shown,
     detail: bool,
     caption: bool,
     file_info: bool,
     around: bool,
+    /// The rows of the screen at the last key.
+    screen_rows: usize,
     /// Said on the status line until the next key.
     message: Option<String>,
     counter: Counter,
@@ -163,6 +176,18 @@ impl App {
     fn reload(&mut self, rows: isize) {
         let hover = self.hovered().map(|e| e.name_bytes().to_vec()).unwrap_or_default();
         self.load(&hover, rows);
+    }
+
+    /// The directory is read again. What is typed in the filter stays applied.
+    fn reread(&mut self, hover: &[u8]) {
+        self.described = None;
+        let rows = self.listed_rows(self.screen_rows);
+        self.load(hover, rows);
+        if !self.filter.text.is_empty() && self.narrow().is_some() && !hover.is_empty() && self.listed > 0 {
+            // the list is shorter now: the cursor goes to where the name is in it
+            let at = entry::find(&self.entries[..self.listed], hover);
+            self.cursor.go(at as isize, self.listed, rows, false);
+        }
     }
 
     fn list(&self) -> &[Entry] {
@@ -280,7 +305,7 @@ impl App {
     fn type_key(&mut self, key: Key, screen: usize) -> Option<Quit> {
         use Key::*;
         match key {
-            Backspace | Ctrl('h') => {
+            Backspace | Delete | Ctrl('h') => {
                 if self.filter.text.pop().is_some() {
                     self.widen();
                 } else {
@@ -450,6 +475,12 @@ impl App {
 
     fn press(&mut self, key: Key, screen: usize) -> Option<Quit> {
         use Key::*;
+        self.screen_rows = screen;
+        if self.ask.is_some() {
+            let rows = self.listed_rows(screen);
+            self.answer(key, rows);
+            return None;
+        }
         self.message = None;
         if self.typing.is_some() {
             return self.type_key(key, screen);
@@ -470,6 +501,11 @@ impl App {
             Char('m') => self.select_range(),
             Char('a') => self.select_listed(true),
             Char('A') => self.select_listed(false),
+            Char('x') | Ctrl('x') => self.operate(Op::Trash),
+            Char('X') => self.operate(Op::Remove),
+            Char('p') | Ctrl('p') => self.operate(Op::Copy),
+            Char('v') | Ctrl('v') => self.operate(Op::Move),
+            Ctrl('r') => self.operate(Op::Rename),
             Char('S') => self.message = Some(format::size(self.selected_size())),
             Down | Char('j') => self.cursor.down(n, rows, self.around),
             Up | Char('k') => self.cursor.up(n, rows, self.around),
@@ -522,6 +558,27 @@ impl App {
         }
         None
     }
+}
+
+/// Runs a command with the terminal as it was before the program: the screen of the list is left, and the command asks
+/// what it wants. When it fails the user has the time to read what it said.
+fn run_job(tty: &mut term::Tty, directory: &Path, job: &Job) -> io::Result<bool> {
+    tty.restore();
+    term::lend(true);
+    let ran = (|| {
+        let status = Command::new(job.program).args(&job.args).current_dir(directory).stdin(tty.handle()?).stdout(tty.handle()?).status()?;
+        if !status.success() {
+            tty.send(b"\n'Enter' to continue")?;
+            let mut terminal = tty.handle()?;
+            let mut byte = [0u8];
+            while io::Read::read(&mut terminal, &mut byte)? > 0 && byte[0] != b'\n' {}
+        }
+        Ok(status.success())
+    })();
+    term::lend(false);
+    tty.raw()?;
+    tty.switch(ENTER_SCREEN, LEAVE_SCREEN)?;
+    ran.or_else(|error: io::Error| if error.kind() == io::ErrorKind::NotFound { Ok(false) } else { Err(error) })
 }
 
 fn start_opener(path: &Path) -> io::Result<()> {
@@ -603,11 +660,12 @@ struct Options {
     shown: Shown,
     file_info: bool,
     around: bool,
+    prefer_selection: bool,
     path: Option<PathBuf>,
 }
 
 fn options(arguments: impl Iterator<Item = OsString>) -> Result<Option<Options>, String> {
-    let mut options = Options { shown: Shown { hidden: false, links: true }, file_info: false, around: true, path: None };
+    let mut options = Options { shown: Shown { hidden: false, links: true }, file_info: false, around: true, prefer_selection: false, path: None };
     let mut only_paths = false;
     for argument in arguments {
         let bytes = argument.as_bytes();
@@ -619,8 +677,9 @@ fn options(arguments: impl Iterator<Item = OsString>) -> Result<Option<Options>,
                     b'H' => options.shown.hidden = true,
                     b'i' => options.file_info = true,
                     b'R' => options.around = false,
-                    // the details are on anyway; no operation asks about the selection yet
-                    b'd' | b'u' => {}
+                    b'u' => options.prefer_selection = true,
+                    // the details are on anyway
+                    b'd' => {}
                     b'h' => {
                         let _ = writeln!(io::stdout(), "{USAGE}");
                         return Ok(None);
@@ -683,6 +742,11 @@ fn run() -> Result<ExitCode, String> {
         caption: text("NNN_CAPTION").as_deref() != Some("0"),
         file_info: options.file_info,
         around: options.around,
+        prefer_selection: options.prefer_selection,
+        trash: text("NNN_TRASH").is_some_and(|t| !t.is_empty()),
+        screen_rows: 0,
+        ask: None,
+        job: None,
         message: None,
         counter: Counter::new(move || waker.wake()),
         colours: Colours::new(text("NNN_COLORS").as_deref(), text("NNN_FCOLORS").as_deref()),
@@ -702,6 +766,7 @@ fn run() -> Result<ExitCode, String> {
     let mut input = Vec::new();
     let quit = 'run: loop {
         app.counter.take();
+        app.screen_rows = rows;
         let mut grid = Grid::new(rows, columns);
         let at = view::draw(&mut grid, &mut app);
         let mut changes = grid.changes(on_screen.as_ref());
@@ -732,6 +797,15 @@ fn run() -> Result<ExitCode, String> {
             input.drain(..taken);
             if let Some(quit) = app.press(key, rows) {
                 break 'run Some(quit);
+            }
+            if let Some(job) = app.job.take() {
+                let succeeded = run_job(&mut tty, &app.directory, &job).map_err(lost)?;
+                // what was typed while the command had the terminal was for it
+                input.clear();
+                on_screen = None;
+                caret = None;
+                app.finished(job.then, succeeded);
+                break;
             }
         }
     };

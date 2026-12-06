@@ -15,21 +15,30 @@ The list with its columns (time, permissions, lines, size), the caption, the pat
 key hints; moving (`j` `k`, arrows, `PgUp` `PgDn`, `^D` `^U`, `g` `G`, `^Y`); into and out of directories (`Enter`,
 `Right`, `Left`, `~` `` ` `` `@` `-`); files to `NNN_OPENER`; `.`/`h` hidden files, `l` symbolic links, `d` details,
 `C` caption, `^L` reload; leaving with `q`, `Q`, `^G`, `Alt-q`, `Esc` twice and the line for the shell in
-`NNN_TMPFILE`. Options `-H -d -i -u -R -V -h` and a path. `NNN_COLORS`, `NNN_FCOLORS`, `NNN_BAR`, `NNN_CAPTION`.
+`NNN_TMPFILE`. Options `-H -d -i -u -R -V -h` and a path. `NNN_COLORS`, `NNN_FCOLORS`, `NNN_BAR`, `NNN_CAPTION`,
+`NNN_TRASH`.
 
 The filter (`/`): a part of the name, letters in order or a regular expression (`/` again switches), with or without
 case (`:`), `>100k`, `<=300`, `cloc=42` on the lines of a file, going into the only directory left, `^L` for the filter
 before. The selection: `Space` `+`, ranges with `m`, `a`, `A`, the size with `S`, the selection file (`NNN_SEL` or
 `.selection`), and `Q` printing it.
 
-`nnn/uitest` shows the same screens, selection files, exit codes, shell lines and opened files as the C version in its
-109 scenarios.
+The everyday file operations, on the hovered file or on the selection: `x` `^X` trash, `X` remove, `p` `^P` copy,
+`v` `^V` move, `^R` rename (a line to edit; the same name asks for the name of a copy; a name that is taken asks
+`overwrite?`; `~/` and `..` work in a name). Without `-u`, with a selection and a file under the cursor, `x` and `X` ask
+`'c'urrent/'s'el?`; more than ten files for `X` ask twice. The trash is the one of the freedesktop.org spec (also on
+other disks, `NNN_TRASH_HOME_ONLY=1` for the home one only). Copy, move and remove of the selection run `cp -iRp`,
+`mv -i` and `rm -vr` on the terminal and ask there, as the C version does.
+
+`nnn/uitest` shows the same screens, selection files, exit codes, shell lines, opened files and, for the 39 scenarios of
+file operations, the same files and trash left behind, as the C version in its 148 scenarios.
 
 ## What is not ported yet
 
-Copying, moving, trashing and renaming (so the selection can only be printed or read from its file), editing the
-selection (`E`), new files, `e` and "open with", running commands, the sort menu, contexts `1`-`8`, the preview, help, plugins, bookmarks, sessions, the question on opening an archive,
-the mouse, hints for a held modifier, and the other options. The list does not refresh by itself: `^L`. A key of the C
+Sessions (next), and then not at all, by choice, the rarely used parts of the C version: copy and move under another
+name (`w`), editing the selection (`E`), batch rename (`R`), new files, `e` and "open with", running commands, the sort
+menu, contexts `1`-`8`, the preview, help, plugins, bookmarks, the question on opening an archive, the mouse, hints for
+a held modifier, and the other options. The list does not refresh by itself: `^L`. A key of the C
 version that does nothing here says so; the hint bar already lists all of them.
 
 ## Where it differs on purpose
@@ -40,5 +49,10 @@ version that does nothing here says so; the hint bar already lists all of them.
 - A directory of a path given on the command line that is missing is an error; the C version creates it.
 - `^L` in the filter brings back the whole filter before; after something else was typed and erased, the C version
   brings back only its first character.
+- `p` and `v` with nothing selected say `0 selected`; the C version opens an editor to type the selection into.
+- Any `NNN_TRASH` that is not empty means the built in trash; the C version runs the program it names (`1` is
+  `trash-put`), and only `2` and `3` are the built in one. Unset, `x` removes like `X`.
+- Rename does not have `Tab` (completing a name of the list) or the other editing keys of the C version beyond
+  `^A ^E ^B ^F ^W ^K ^U ^L ^D`, `Backspace`, `Delete`, `Home` and `End`.
 - On leaving, a selection file is removed only if this run wrote it; the C version removes whatever is there, also what
   another running `nnn` has picked.

@@ -15,8 +15,9 @@ pub enum Key {
     Home,
     End,
     Enter,
-    /// The key that erases, or Delete.
+    /// The key that erases backwards.
     Backspace,
+    Delete,
     Escape,
     /// A sequence that means nothing here.
     Other,
@@ -45,7 +46,7 @@ pub fn next(input: &[u8], all: bool) -> Option<(Key, usize)> {
                     (b"", b'F') | (b"4" | b"8", b'~') => Key::End,
                     (b"5", b'~') => Key::PageUp,
                     (b"6", b'~') => Key::PageDown,
-                    (b"3", b'~') => Key::Backspace,
+                    (b"3", b'~') => Key::Delete,
                     (b"", b'M') => Key::Enter,
                     _ => Key::Other,
                 };
@@ -96,7 +97,7 @@ mod tests {
         assert_eq!(all("\r\x01\x1bq\x1bOMż".as_bytes()), [Enter, Ctrl('a'), Alt('q'), Enter, Char('ż')]);
         assert_eq!(all(b"\x1b[1;5Bk\x1b\x1b"), [Other, Char('k'), Alt('\x1b')]);
         assert_eq!(all(b"\x1b\x1b[A\x1b\x1bk"), [Escape, Up, Alt('\x1b'), Char('k')]);
-        assert_eq!(all(b"\x7f\x1b[3~"), [Backspace, Backspace]);
+        assert_eq!(all(b"\x7f\x1b[3~"), [Backspace, Delete]);
         assert_eq!(all(b"\x1b["), [Alt('[')]);
     }
 
