@@ -5,7 +5,7 @@ Programs of caveutils rewritten in Rust, one crate a program. No dependencies ou
 | crate | state |
 |---|---|
 | [fzf](fzf) | the search engine, filter mode (`-f`) and the interface with key bindings and the preview window; no frames around the list yet |
-| nnn | planned, not started |
+| [nnn](nnn) | being ported: the list with its columns, moving around, opening files and leaving for the shell; no file operations yet |
 
 ## fzf
 

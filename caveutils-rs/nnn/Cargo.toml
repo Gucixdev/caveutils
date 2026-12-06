@@ -1,0 +1,9 @@
+[package]
+name = "nnn"
+version = "0.1.0"
+description = "The nnn fork of caveutils, being ported to Rust (the list and moving around so far)"
+license = "BSD-2-Clause"
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]

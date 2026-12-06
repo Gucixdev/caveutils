@@ -1,0 +1,364 @@
+#!/usr/bin/env -S python3 -I
+"""uitest - the file manager on a screen: the Rust nnn and the C one, given the same keys in private feet sessions on
+the same made-up tree, have to show the same cells (text, colours, attributes, cursor), leave with the same exit code,
+write the same line for the shell and start the opener on the same files.
+
+    nnn/uitest [NAME...]            run all scenarios, or those whose name contains NAME
+    nnn/uitest --show BIN NAME      print the screens one program shows (BIN: rs, c or a path)
+
+Env: RS_NNN (default target/release/nnn), C_NNN (default ../nnn/nnn), FEET (default the feet on PATH). Trees, HOME and
+the sessions' sockets are in a temporary directory; no file of the user's is listed or written.
+The clock, the date and the free space in the corner are masked.
+
+Where the C version is wrong the port does not follow it, and these cases are left out here: a name that is not UTF-8
+is invisible in C; ctrl-q never reaches it (the terminal takes it for flow control); at 36 to 39 columns it wraps the
+names out of the list; two files that hash to one slot of its line cache are counted over and over, so the trees with
+many files give them an ending that is not counted and a run in which the C total stays incomplete is tried again; at 16 columns or fewer a move draws two lines of the list again.
+Not ported on purpose: C makes the missing directories of a path it is given.
+"""
+import importlib.machinery, importlib.util, os, re, shlex, stat, sys, time
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+RS = os.environ.get("RS_NNN", os.path.join(ROOT, "target/release/nnn"))
+C = os.environ.get("C_NNN", os.path.join(os.path.dirname(ROOT), "nnn/nnn"))
+
+# the private terminals and the reading of their screens are those of the fzf test
+_loader = importlib.machinery.SourceFileLoader("fzf_uitest", os.path.join(ROOT, "fzf/uitest"))
+base = importlib.util.module_from_spec(importlib.util.spec_from_loader("fzf_uitest", _loader))
+_loader.exec_module(base)
+
+# both programs put the terminal into the application mode of the arrows
+KEYS = {"Up": "\x1bOA", "Down": "\x1bOB", "Right": "\x1bOC", "Left": "\x1bOD", "Home": "\x1bOH", "End": "\x1bOF",
+        "PageUp": "\x1b[5~", "PageDown": "\x1b[6~", "Enter": "\r"}
+
+def key_bytes(name):
+    return KEYS[name] if name in KEYS else base.key_bytes(name)
+
+def write(path, size, text="x = 1\n"):
+    with open(path, "w") as f:
+        f.write((text * (size // len(text) + 1))[:size])
+
+def settle_times(tree):
+    for dirpath, dirs, files in os.walk(tree, topdown=False):
+        for name in files + dirs + ["."]:
+            os.utime(os.path.join(dirpath, name), (1700000000, 1700000000), follow_symlinks=False)
+
+def plain(tree):
+    for d in ("docs", "src/deep/er", ".git"):
+        os.makedirs(os.path.join(tree, d))
+    for name, size in [("alpha.txt", 12), ("Beta.md", 6200), ("gamma.c", 90000), (".hidden", 3), ("run.sh", 40),
+                       ("file2", 1), ("file10", 1), ("żółw.png", 2048), ("empty", 0), ("docs/one", 6), ("docs/two", 12),
+                       ("src/main.rs", 600), ("src/deep/er/leaf", 7)]:
+        write(os.path.join(tree, name), size)
+    os.chmod(os.path.join(tree, "run.sh"), 0o755)
+    os.symlink("alpha.txt", os.path.join(tree, "link"))
+    os.symlink("nowhere", os.path.join(tree, "broken"))
+    os.symlink("docs", os.path.join(tree, "todocs"))
+
+def many(tree):
+    os.makedirs(os.path.join(tree, "a_dir/inner"))
+    os.makedirs(os.path.join(tree, "b_dir"))
+    for i in range(1, 101):
+        write(os.path.join(tree, f"item{i}.bin"), i * 7)
+    for i in range(1, 31):
+        write(os.path.join(tree, f"a_dir/sub{i}.bin"), 12)
+
+def odd(tree):
+    os.makedirs(os.path.join(tree, "nothing"))
+    os.makedirs(os.path.join(tree, "it's a dir"))
+    os.makedirs(os.path.join(tree, "onlyhidden"))
+    write(os.path.join(tree, "onlyhidden/.one"), 4)
+    os.makedirs(os.path.join(tree, "sticky"))
+    os.chmod(os.path.join(tree, "sticky"), 0o1777)
+    os.makedirs(os.path.join(tree, "shared"))
+    os.chmod(os.path.join(tree, "shared"), 0o2775)
+    for name, mode in [("setuid", 0o4755), ("setuid_noexec", 0o4644), ("setgid", 0o2755), ("setgid_noexec", 0o2644),
+                       ("nobody", 0o000), ("stickyfile", 0o1644)]:
+        write(os.path.join(tree, name), 20)
+        os.chmod(os.path.join(tree, name), mode)
+    for name, size in [("k1", 1023), ("k2", 1024), ("k3", 1025), ("m1", 1101005), ("m2", 5 << 20), ("g1", 3 << 30),
+                       ("t1", 5 << 40)]:
+        with open(os.path.join(tree, name), "wb") as f:
+            f.truncate(size)
+    write(os.path.join(tree, "hard"), 30)
+    os.link(os.path.join(tree, "hard"), os.path.join(tree, "hard2"))
+    os.mkfifo(os.path.join(tree, "pipe"))
+    os.mknod(os.path.join(tree, "sock"), stat.S_IFSOCK | 0o644)
+    for name in ["with space", "it's", "new\nline", "tab\there", "esc\x1b[31m", "e\u0301combining", "中文名字.txt",
+                 "w" * 120 + ".longext", "中" * 60, "noext.", ".dotonly.conf", "a.b.c.tar.gz", "UPPER.TXT",
+                 "x.verylongextension"]:
+        write(os.path.join(tree, name), 18 if name == "with space" else 0)
+    write(os.path.join(tree, "unterminated"), 9, "ab\ncd")
+    with open(os.path.join(tree, "zeros"), "wb") as f:
+        f.write(b"a\0b\n")
+    for target, name in [("nothing", "dirlink"), ("hard", "filelink"), ("dirlink", "chain"), ("self", "self"),
+                         ("pipe", "pipelink")]:
+        os.symlink(target, os.path.join(tree, name))
+    os.makedirs(os.path.join(tree, "closed"))
+    os.chmod(os.path.join(tree, "closed"), 0o000)
+    deep = os.path.join(tree, "a_rather_long_directory_name/and_another_long_one/then_a_third_of_them/the_last_one")
+    os.makedirs(deep)
+    write(os.path.join(deep, "bottom"), 5)
+
+TREES = {"plain": plain, "many": many, "odd": odd}
+ALIAS = "-Hdiu"
+
+def down(n):
+    return ["j"] * n
+
+# name: (tree, arguments, steps[, (columns, rows)]); a step is one list of keys, the screen is compared after each.
+# A key is a name out of KEYS, C-x or M-x, anything else is typed as it is; "@WxH" resizes the screen.
+# "$NAME=VALUE" ahead of the options goes into the environment; TREE in an argument is the tree.
+S = {
+    "start": ("plain", [ALIAS], []),
+    "start-bare": ("plain", [], []),
+    "start-hidden-only": ("plain", ["-H"], []),
+    "start-info": ("plain", ["-i"], [["j"], ["j"], down(3), down(4), ["G"]]),
+    "move": ("plain", [ALIAS], [["j"], ["j"], ["k"], ["Down"], ["Up"], ["Up"], ["Up"], ["Down"], ["G"], ["j"], ["g"], ["End"], ["Home"], ["C-e"], ["C-a"]]),
+    "no-rollover": ("plain", ["-HR"], [["k"], ["G"], ["j"], ["g"]]),
+    "scroll": ("many", [ALIAS], [down(5), down(8), down(5), down(40), ["k"] * 12, ["k"] * 8, ["G"], ["k"] * 3, ["g"], ["k"], ["k"], ["j"], ["j"]]),
+    "pages": ("many", [ALIAS], [["PageDown"], ["PageDown"], ["PageUp"], ["C-d"], ["C-d"], ["C-u"], ["PageUp"], ["PageUp"], ["PageUp"],
+                              ["G"], ["PageDown"], ["PageDown"], ["C-d"], ["C-u"], ["g"], ["C-u"], ["PageUp"]]),
+    "scroll-into": ("many", [ALIAS], [["j"], ["j"], ["Up"], ["Up"], ["Enter"], down(20), ["Left"], ["Enter"], ["Left"], down(50), ["g"], ["Enter"], ["Left"]]),
+    "enter": ("plain", [ALIAS], [down(2), ["Enter"], ["j"], ["Left"], ["j"], ["Right"], ["Left"], ["Left"], ["Enter"]]),
+    "dirlink": ("plain", [ALIAS], [["G"], ["k"] * 1, ["Enter"], ["Left"]]),
+    "up-to-root": ("plain", [], [["Left"], ["Left"]]),
+    "go": ("plain", [ALIAS], [["~"], ["~"], ["`"], ["`"], ["-"], ["@"], ["@"], ["-"], ["-"], ["~"], ["@"]]),
+    "go-nowhere": ("plain", [ALIAS], [["-"], ["j"], ["@"]]),
+    "toggles": ("plain", [], [["."], ["j"], ["j"], ["."], ["h"], ["h"], ["l"], ["l"], ["d"], ["j"], ["d"], ["C-l"]]),
+    "toggle-keeps": ("many", [], [down(40), ["."], ["l"], ["d"], ["d"]]),
+    "caption": ("many", [ALIAS], [down(30), ["C"], ["j"], ["C"], ["G"], ["C"], ["C"]]),
+    "caption-env": ("plain", ["$NNN_CAPTION=0", ALIAS], [["C"]]),
+    "young": ("plain", [ALIAS], [["C-y"], ["C-y"]]),
+    "empty-dirs": ("odd", [], [["Enter"], ["Enter"], ["Left"]]),
+    "odd": ("odd", [ALIAS], [down(5), down(8), down(8), down(8), down(8), down(8), ["G"], ["k"] * 3], (90, 24)),
+    "odd-each": ("odd", [ALIAS], [["j"]] * 52, (100, 20)),
+    "odd-plain": ("odd", ["-d"], [down(15), down(15), down(15)], (90, 24)),
+    "odd-wide": ("odd", [ALIAS], [["G"], ["PageUp"]], (160, 30)),
+    "closed": ("odd", [], [["G"], ["g"], ["j"], ["Enter"], ["j"]]),
+    "deep": ("odd", [ALIAS], [["Enter"], ["Enter"], ["Enter"], ["Enter"], ["Left"]], (60, 20)),
+    "deep-narrow": ("odd", [ALIAS], [["Enter"], ["Enter"], ["Enter"], ["Enter"]], (34, 20)),
+    "narrow-70": ("plain", [ALIAS], [["j"]], (70, 20)),
+    "narrow-56": ("plain", [ALIAS], [["j"]], (56, 20)),
+    "narrow-49": ("plain", [ALIAS], [["j"]], (49, 20)),
+    "narrow-48": ("plain", [ALIAS], [["j"]], (48, 20)),
+    "narrow-40": ("plain", [ALIAS], [["j"]], (40, 20)),
+    "narrow-35": ("plain", [ALIAS], [["j"]], (35, 20)),
+    "narrow-24": ("plain", [ALIAS], [["j"]], (24, 20)),
+    "narrow-17": ("plain", [ALIAS], [["j"]], (17, 20)),
+    "narrow-16": ("plain", [ALIAS], [], (16, 20)),
+    "low-12": ("plain", [ALIAS], [["G"]], (90, 12)),
+    "low-11": ("plain", [ALIAS], [["G"]], (90, 11)),
+    "low-8": ("many", [ALIAS], [down(6), ["PageDown"], ["G"], ["g"]], (90, 8)),
+    "resize": ("many", [ALIAS], [down(20), ["@90x12"], ["@50x30"], ["@90x24"], ["G"], ["@90x10"], ["g"]]),
+    "path-dir": ("plain", ["-H", "TREE/src"], [["Left"]]),
+    "path-file": ("plain", ["-H", "TREE/gamma.c"], [["@"]]),
+    "path-file-away": ("plain", ["-H", "TREE/src/main.rs"], [["@"], ["@"], ["-"]]),
+    "path-hidden": ("plain", ["TREE/.hidden"], [["."]]),
+    "path-hidden-dir": ("plain", ["TREE/.git"], [["Left"]]),
+    "path-url": ("plain", ["file://TREE/src"], []),
+    "path-missing": ("plain", ["TREE/src/nothing"], [["j"]]),
+    "path-relative": ("plain", ["src/../docs/./"], [["Left"]]),
+    "colours": ("plain", ["$NNN_COLORS=#0a1b2c3d;1234", "$NNN_FCOLORS=010203040506070809000b0c", ALIAS], [["Enter"], ["Left"]]),
+    "colours-none": ("plain", ["$NNN_COLORS=", "$NNN_FCOLORS=", ALIAS], [["G"]]),
+    "bar": ("plain", ["$NNN_BAR=items cloc", ALIAS], [["Enter"]]),
+    "bar-empty": ("plain", ["$NNN_BAR= ", ALIAS], []),
+    "quit": ("plain", ["$NNN_TMPFILE=LASTD", ALIAS], [["Enter"], ["q"]]),
+    "quit-plain": ("plain", [ALIAS], [["Enter"], ["q"]]),
+    "quit-failing": ("plain", ["$NNN_TMPFILE=LASTD", ALIAS], [["Q"]]),
+    "quit-cd": ("plain", [ALIAS], [["Enter"], ["C-g"]]),
+    "quit-cd-file": ("odd", ["$NNN_TMPFILE=LASTD", ALIAS, "TREE/it's"], [["C-g"]]),
+    "quit-quoted": ("odd", ["$NNN_TMPFILE=LASTD", ALIAS, "TREE/it's a dir"], [["q"]]),
+    "quit-stay": ("plain", ["$NNN_TMPFILE=LASTD", ALIAS], [["M-q"]]),
+    "enter-broken": ("plain", [ALIAS], [down(7), ["Enter"], ["j"], ["Enter"], ["k"]]),
+    "enter-empty": ("plain", [ALIAS, "TREE/empty"], [["Enter"]]),
+    "enter-pipe": ("odd", [ALIAS, "TREE/pipe"], [["Enter"], ["j"]]),
+    "enter-pipe-link": ("odd", [ALIAS, "TREE/pipelink"], [["Enter"]]),
+    "enter-socket": ("odd", [ALIAS, "TREE/sock"], [["Enter"]]),
+    "enter-loop": ("odd", [ALIAS, "TREE/self"], [["Enter"]]),
+    "enter-chain": ("odd", [ALIAS, "TREE/chain"], [["Enter"], ["Left"]]),
+    "opener": ("plain", ["$NNN_OPENER=OPENER", ALIAS], [["G"], ["Enter"], ["g"], down(5), ["Right"], ["j"], ["Enter"], ["q"]]),
+    "opener-odd": ("odd", ["$NNN_OPENER=OPENER", "TREE/with space"], [["Enter"], ["q"]]),
+}
+
+SHELL_LINE = ("quit", "quit-failing", "quit-cd", "quit-cd-file", "quit-quoted")
+OPENS = ("opener", "opener-odd")
+
+def fill(word, places):
+    for mark, value in places.items():
+        word = word.replace(mark, value)
+    return word
+
+def lay_out(terminals, name):
+    """The tree of a scenario, the same for both programs."""
+    d = os.path.join(terminals.dir, "sides")
+    os.mkdir(d)
+    tree = os.path.join(terminals.dir, "w/home/tree")
+    os.makedirs(tree)
+    TREES[S[name][0]](tree)
+    settle_times(os.path.join(terminals.dir, "w"))
+    opener = os.path.join(d, "opener")
+    with open(opener, "w") as f:
+        f.write('#!/bin/sh\nprintf "%s\\n" "$@" >> "$OPENED"\n')
+    os.chmod(opener, 0o755)
+    return d, tree
+
+def mask(rows):
+    """The clock, the date and the free space change on their own."""
+    line = "".join(c if c else "\0" for c, _ in rows[0])
+    for pattern in (r"\b\d\d:\d\d\b", r"\b\d\d [A-Z][a-z]{2}\b", r"[0-9.]+[KMGTP]B(?= )"):
+        for found in re.finditer(pattern, line):
+            for x in range(*found.span()):
+                rows[0][x] = ("#", rows[0][x][1])
+    return rows
+
+def run(terminals, binary, name, d, tree, side):
+    _, args, steps, *size = S[name]
+    width, height = size[0] if size else (90, 24)
+    config = os.path.join(d, f"{side}.config")
+    os.makedirs(config)
+    places = {"TREE": tree, "OPENER": os.path.join(d, "opener"), "LASTD": os.path.join(d, f"{side}.lastd")}
+    env = {"HOME": os.path.dirname(tree), "XDG_CONFIG_HOME": config, "TZ": "UTC", "LC_ALL": "C.UTF-8",
+           "NNN_COLORS": "2136", "NNN_FCOLORS": "c1e2272e006033f7c6d6abc4", "NNN_TRASH": "2",
+           "OPENED": os.path.join(d, f"{side}.opened")}
+    env.update((k, fill(v, places)) for k, v in (a[1:].split("=", 1) for a in args if a.startswith("$")))
+    words = [binary, *(fill(a, places) for a in args if not a.startswith("$"))]
+    command = " ".join(["env", *(shlex.quote(f"{k}={v}") for k, v in env.items()), *map(shlex.quote, words)])
+    code = os.path.join(d, f"{side}.code")
+    script = os.path.join(d, f"{side}.sh")
+    with open(script, "w") as f:
+        f.write(f"cd {shlex.quote(tree)}\n{command} 2> {shlex.quote(d)}/{side}.err\n"
+                f"echo $? > {shlex.quote(code)}.new; mv {shlex.quote(code)}.new {shlex.quote(code)}\nexec sleep 600\n")
+    terminals.start(side, width, height, script)
+
+    def snapshot():
+        screen = terminals.feet("capture", "-s", side, "--ansi")
+        cursor = terminals.feet("cursor", "-s", side).strip()
+        return screen, cursor, os.path.exists(code)
+
+    def settle():
+        start = changed = time.monotonic()
+        last = snapshot()
+        while True:
+            time.sleep(0.05)
+            now, seen = time.monotonic(), snapshot()
+            if seen != last:
+                last, changed = seen, now
+            drawn = seen[2] or re.sub(r"\x1b\[[0-9;]*m", "", seen[0]).strip()
+            if (drawn and now - changed > 0.35 and now - start > 0.4) or now - start > 6:
+                return seen
+
+    states = []
+    for step in [None, *steps]:
+        if step is not None:
+            if os.path.exists(code):
+                states.append(("ended before its keys", None))
+                break
+            for key in step:
+                if key.startswith("@") and len(key) > 1:
+                    width, height = (int(v) for v in key[1:].split("x"))
+                    terminals.feet("resize", "-s", side, f"{width}x{height}")
+                else:
+                    typed = key_bytes(key) if key in KEYS or re.fullmatch(r"[CM]-.", key) else key
+                    terminals.feet("send", "-s", side, "--", typed)
+                time.sleep(0.03)
+        screen, cursor, ended = settle()
+        if ended:
+            # what is left on the screen after the program is not compared
+            states.append(("ended", None))
+            continue
+        rows = mask(base.cells(screen, width, height))
+        states.append((rows, None if cursor.endswith("hidden") else cursor))
+    if os.path.exists(code):
+        time.sleep(0.2)
+    read = lambda n: open(os.path.join(d, f"{side}.{n}"), "rb").read() if os.path.exists(os.path.join(d, f"{side}.{n}")) else None
+    lastd = read("lastd")
+    default = os.path.join(config, "nnn/.lastd")
+    if os.path.exists(default):
+        lastd = open(default, "rb").read()
+    result = (read("code"), lastd, read("opened"))
+    terminals.kill(side)
+    return states, result
+
+def explain(name, ours, theirs):
+    """The first difference between two runs, or None."""
+    steps = [None, *S[name][2]]
+    for i, (a, b) in enumerate(zip(ours[0], theirs[0])):
+        at = f"after step {i} {steps[i]!r}" if i else "at the start"
+        if isinstance(a[0], str) or isinstance(b[0], str):
+            if a != b:
+                return f"{at}: ours {a[0] if isinstance(a[0], str) else 'still runs'}, theirs {b[0] if isinstance(b[0], str) else 'still runs'}"
+            continue
+        ta, tb = base.text(a[0]), base.text(b[0])
+        if ta != tb:
+            lines = [f"{at}: text"] + [f"  {n:2} ours   |{x}\n     theirs |{y}" for n, (x, y) in enumerate(zip(ta, tb)) if x != y]
+            return "\n".join(lines[:7])
+        if a[0] != b[0]:
+            found = [f"  row {y} col {x} {p[0]!r}: ours {p[1]} theirs {q[1]}" for y, (r, s) in enumerate(zip(a[0], b[0]))
+                     for x, (p, q) in enumerate(zip(r, s)) if p != q]
+            return "\n".join([f"{at}: style, {len(found)} cells"] + found[:6])
+        if a[1] != b[1]:
+            return f"{at}: cursor ours {a[1]} theirs {b[1]}"
+    if len(ours[0]) != len(theirs[0]):
+        return f"{len(ours[0])} states against {len(theirs[0])}"
+    # a scenario about the line for the shell or the opener proves nothing when none was written
+    for kind, value, scenarios in (("line for the shell", theirs[1][1], SHELL_LINE), ("opened file", theirs[1][2], OPENS)):
+        if name in scenarios and not value:
+            return f"result: the C side left no {kind}"
+    if ours[1] != theirs[1]:
+        return f"result: ours code/lastd/opened {ours[1]!r}\n        theirs {theirs[1]!r}"
+    return None
+
+def play(name, programs):
+    terminals = base.Terminals()
+    try:
+        d, tree = lay_out(terminals, name)
+        try:
+            return [run(terminals, binary, name, d, tree, side) for side, binary in programs]
+        finally:
+            closed = os.path.join(tree, "closed")
+            if os.path.isdir(closed):
+                os.chmod(closed, 0o700)
+    finally:
+        terminals.close()
+
+def stuck(run):
+    """Whether a total in a corner never got complete: in C two names of one slot of its line cache, which depends on
+    the path of the directory, are counted over and over."""
+    return any(not isinstance(rows, str) and re.search(r"~[0-9.]+[kmb]? loc", base.text(rows)[0]) for rows, _ in run[0])
+
+def compare(name):
+    # a new try has a new temporary directory, and so other slots
+    for _ in range(3):
+        theirs, ours = play(name, [("c", C), ("r", RS)])
+        if not stuck(theirs):
+            break
+    return name, explain(name, ours, theirs)
+
+def main():
+    if sys.argv[1:2] == ["--show"]:
+        binary, name = sys.argv[2], sys.argv[3]
+        [(states, result)] = play(name, [("s", {"rs": RS, "c": C}.get(binary, binary))])
+        for i, (rows, cursor) in enumerate(states):
+            print(f"--- {name} state {i} {([None, *S[name][2]])[i] or ''}")
+            print(rows if isinstance(rows, str) else "\n".join(base.text(rows)))
+        print("--- code, lastd, opened:", result)
+        return 0
+    for binary in (C, RS):
+        if not os.access(binary, os.X_OK):
+            print(f"uitest: no program at {binary}")
+            return 2
+    names = [n for n in S if not sys.argv[1:] or any(w in n for w in sys.argv[1:])]
+    failed = 0
+    with ThreadPoolExecutor(6) as pool:
+        for name, why in pool.map(compare, names):
+            if why:
+                failed += 1
+                print(f"FAIL {name}\n{why}", flush=True)
+    print(f"uitest: {len(names) - failed}/{len(names)} scenarios the same as {C}")
+    return 1 if failed or not names else 0
+
+if __name__ == "__main__":
+    sys.exit(main())
