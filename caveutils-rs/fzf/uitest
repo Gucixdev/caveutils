@@ -767,6 +767,11 @@ S = {
     "hlb-small": ("h1\nh2\napple\nbanana\ncherry\n", ["--header-lines=2", "--header-lines-border"], [], (30, 6)),
     "hlb-list-border": ("h1\nh2\napple\nbanana\ncherry\n", ["--header-lines=2", "--header-lines-border", "--list-border"], [], (30, 12)),
     "hlb-style-full": ("h1\nh2\napple\nbanana\ncherry\n", ["--header-lines=2", "--header-lines-border", "--style=full"], [], (40, 20)),
+    "hlb-line": ("h1\nh2\napple\nbanana\ncherry\n", ["--header-lines=2", "--header-lines-border=line"], [], (30, 12)),
+    "hlb-line-rev": ("h1\nh2\napple\nbanana\ncherry\n", ["--header-lines=2", "--header-lines-border=line", "--reverse"], [], (30, 12)),
+    "hlb-line-revlist": ("h1\nh2\napple\nbanana\ncherry\n", ["--header-lines=2", "--header-lines-border=line", "--layout=reverse-list"], [], (30, 12)),
+    "hlb-line-header": ("h1\nh2\napple\nbanana\ncherry\n", ["--header-lines=2", "--header=HDR", "--header-lines-border=line"], [], (30, 12)),
+    "hlb-line-listborder": ("h1\nh2\napple\nbanana\ncherry\n", ["--header-lines=2", "--header-lines-border=line", "--list-border"], [], (30, 12)),
     "frame-resize": (FRUIT, ["--border", "--margin=1", "--padding=1"], [["@30x8"], ["@80x24"]]),
 }
 

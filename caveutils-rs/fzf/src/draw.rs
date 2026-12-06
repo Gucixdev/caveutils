@@ -72,7 +72,7 @@ fn wanted(o: &Opts, part: Part) -> usize {
         Part::Footer => lines_of(&o.footer).len(),
         Part::FooterRule => usize::from(o.footer.is_some() && o.footer_border == window::Shape::Line),
         Part::InputRule => usize::from(!o.no_input && o.input_border == window::Shape::Line),
-        Part::HeaderRule => usize::from(has_header(o) && o.header_border == window::Shape::Line),
+        Part::HeaderRule => usize::from(has_header(o) && (o.header_border == window::Shape::Line || (o.header_lines_border == Some(window::Shape::Line) && o.header_lines > 0))),
         Part::List => 0,
         Part::HeaderLines | Part::Header if o.header_hidden => 0,
         Part::HeaderLines => o.header_lines,
@@ -114,6 +114,7 @@ fn order(o: &Opts) -> Vec<Part> {
     let mut parts = match o.layout {
         Layout::Default => vec![Footer, FooterRule, List, HeaderRule, HeaderLines, Header, InputRule, Info, Input],
         Layout::Reverse => vec![Input, Info, InputRule, Header, HeaderLines, HeaderRule, List, FooterRule, Footer],
+        Layout::ReverseList if lines_rule(o) => vec![Footer, FooterRule, HeaderLines, HeaderRule, List, Header, InputRule, Info, Input],
         Layout::ReverseList => vec![Footer, FooterRule, HeaderLines, List, HeaderRule, Header, InputRule, Info, Input],
     };
     if first {
@@ -135,9 +136,15 @@ struct Unit {
     parts: Vec<Part>,
 }
 
+/// Whether the rule of the header is the one of `--header-lines-border=line`.
+fn lines_rule(o: &Opts) -> bool {
+    o.header_lines_border == Some(window::Shape::Line) && o.header_lines > 0 && o.header_border != window::Shape::Line
+}
+
 fn key_of(o: &Opts, part: Part) -> usize {
     match part {
         Part::HeaderLines if o.header_lines_border.is_some() => 4,
+        Part::HeaderRule if lines_rule(o) => 4,
         Part::List => 0,
         Part::Info | Part::Input | Part::InputRule => 1,
         Part::Header | Part::HeaderLines | Part::HeaderRule => 2,
@@ -576,7 +583,8 @@ pub fn draw(ui: &mut Ui) -> Option<(usize, usize)> {
             }
         }
         let room = if unit.shape == window::Shape::None || unit.shape == window::Shape::Line {
-            Rect { x: list_room.x, width: list_room.width, ..outer }
+            let width = if unit.parts.contains(&Part::List) { list_room.width } else { outer.width.saturating_sub(list_room.x) };
+            Rect { x: list_room.x, width, ..outer }
         } else {
             inside(unit.shape, outer)
         };

@@ -247,7 +247,7 @@ Other:     -f/--filter --print-query --accept-nth --read0 --print0 --ansi
 Not in fzf: --typos: a word of 5 characters or more written without ' ^ $ ! is also found with a mistake in it
            (a character wrong, missing, added, or two swapped), of 9 or more with two
 
-Not ported yet: {n} in --with-nth --header-lines-border=line|inline --track --listen";
+Not ported yet: {n} in --with-nth --header-lines-border=inline --track --listen";
 
 #[derive(Clone, Copy)]
 enum Arg {
@@ -685,7 +685,6 @@ impl Opts {
                     None
                 } else {
                     match self.section_border(name, &text, value.is_empty())? {
-                        Shape::Line => return Err("--header-lines-border=line is not ported yet".into()),
                         shape => Some(shape),
                     }
                 }
