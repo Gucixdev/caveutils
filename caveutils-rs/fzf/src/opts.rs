@@ -333,10 +333,11 @@ fn delimiter(value: &[u8]) -> Result<Delim, String> {
     }
     let single = String::from_utf8_lossy(&d).chars().count() == 1;
     // a pattern with a special character that is valid as a regular expression is one; any other is plain text
-    if !single && d.iter().any(|b| b"\\.+*?()|[]{}^$".contains(b)) {
-        if let Some(regex) = std::str::from_utf8(&d).ok().and_then(crate::regex::Regex::new) {
-            return Ok(Delim::Regex(regex));
-        }
+    if !single
+        && d.iter().any(|b| b"\\.+*?()|[]{}^$".contains(b))
+        && let Some(regex) = std::str::from_utf8(&d).ok().and_then(crate::regex::Regex::new)
+    {
+        return Ok(Delim::Regex(regex));
     }
     Ok(Delim::Str(d))
 }

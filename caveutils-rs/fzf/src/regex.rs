@@ -431,6 +431,8 @@ impl<S: Sym> Text<'_, S> {
                     (p != pos || count < min) && this.repeat(inner, min, max, greedy, count + 1, p, next)
                 })
         };
+        // the order of the two is the point: a greedy repeat tries one more round first
+        #[allow(clippy::if_same_then_else)]
         if greedy {
             more(self, next) || (count >= min && next(pos))
         } else {
