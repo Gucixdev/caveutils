@@ -245,7 +245,9 @@ fn draw_entry(grid: &mut Grid, row: isize, app: &mut App, index: usize, details:
         };
         column = grid.put(row, column, &columns, style);
     }
-    let selected = app.selection.count() > 0 && app.selection.contains(app.path_of(entry).as_os_str().as_bytes());
+    let path = app.path_of(entry);
+    let selected = (app.selection.count() > 0 && app.selection.contains(path.as_os_str().as_bytes()))
+        || app.stale.as_ref().is_some_and(|marks| marks.iter().any(|m| m == path.as_os_str().as_bytes()));
     column = match selected {
         true => grid.put(row, column, "+", Style::default().reverse().bold()),
         false => grid.put(row, column, " ", Style::default()),
@@ -397,7 +399,9 @@ fn clear_after(grid: &mut Grid, (row, column): (usize, usize)) {
 /// The status line. It runs over the key hints when the screen is too narrow for it, and clears what is left of the
 /// row it ends in.
 fn draw_status(grid: &mut Grid, app: &mut App) {
-    draw_hints(grid);
+    if app.stale.is_none() {
+        draw_hints(grid);
+    }
     let Some(last) = grid.rows.checked_sub(HINT_ROWS as usize + 1) else { return };
     let style = app.colours.current();
     // set when the space after a size has been stepped back over, which makes curses clear even in the last row
@@ -458,7 +462,7 @@ fn draw_status(grid: &mut Grid, app: &mut App) {
     } else {
         clear_after(grid, end);
     }
-    if let Some(message) = &app.message {
+    if let Some(message) = app.message.as_deref().or(app.blank.then_some("")) {
         let end = grid.flow((last, 0), message, style);
         clear_after(grid, end);
     }

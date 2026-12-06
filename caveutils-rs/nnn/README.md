@@ -30,14 +30,21 @@ The everyday file operations, on the hovered file or on the selection: `x` `^X` 
 other disks, `NNN_TRASH_HOME_ONLY=1` for the home one only). Copy, move and remove of the selection run `cp -iRp`,
 `mv -i` and `rm -vr` on the terminal and ask there, as the C version does.
 
-`nnn/uitest` shows the same screens, selection files, exit codes, shell lines, opened files and, for the 39 scenarios of
-file operations, the same files and trash left behind, as the C version in its 148 scenarios.
+Programs: `e` the hovered file in `$VISUAL`, `$EDITOR` or `vi`; `!` a shell (`$SHELL`, one `NNNLVL` deeper, with `nnn`,
+`d1`, `f1`, `PWD`, `NNN_INCLUDE_HIDDEN` and `NNN_PREFER_SELECTION` set); `]` commands, one line after the other until an
+empty one, run by `$SHELL -c` and waited for with `Enter`, with `%j` for once per selected file and `%J` at the end for
+all of them at once; `o` or `^O` "open with": a command, then `g` or `Enter` for an application with a window, `c` for
+one on the terminal.
+
+`nnn/uitest` shows the same screens, selection files, exit codes, shell lines, opened files, what the started programs
+were given and, for the scenarios of file operations and commands, the same files and trash left behind, as the C
+version in its 171 scenarios.
 
 ## What is not ported yet
 
-Sessions (next), and then not at all, by choice, the rarely used parts of the C version: copy and move under another
-name (`w`), editing the selection (`E`), batch rename (`R`), new files, `e` and "open with", running commands, the sort
-menu, contexts `1`-`8`, the preview, help, plugins, bookmarks, the question on opening an archive, the mouse, hints for
+Not at all, by choice, the rarely used parts of the C version: copy and move under another
+name (`w`), editing the selection (`E`), batch rename (`R`), new files, the sort
+menu, contexts `1`-`8`, the preview (next), help, plugins, bookmarks, the question on opening an archive, the mouse, hints for
 a held modifier, and the other options. The list does not refresh by itself: `^L`. A key of the C
 version that does nothing here says so; the hint bar already lists all of them.
 
@@ -45,6 +52,7 @@ version that does nothing here says so; the hint bar already lists all of them.
 
 - A name that is not UTF-8 is shown with a replacement character; the C version shows an empty name.
 - `^Q` quits; in the C version the terminal takes it for flow control.
+- `^]` (a shell in the C version) is not read; `!` does that. The command prompt keeps no history.
 - At 36 to 39 columns neither version has room to show a name; the C version also leaks a letter of one under the list.
 - A directory of a path given on the command line that is missing is an error; the C version creates it.
 - `^L` in the filter brings back the whole filter before; after something else was typed and erased, the C version

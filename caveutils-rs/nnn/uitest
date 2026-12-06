@@ -237,6 +237,29 @@ S = {
     "select-quit": ("plain", [ALIAS], [["Space"], ["q"]]),
     "select-quit-failing": ("plain", [ALIAS], [["Space"], ["Enter"], ["a"], ["Q"]]),
 
+    "run-edit": ("ops", [ALIAS], [["j"], ["e"], ["G"], ["e"], ["Enter"], ["e"]]),
+    "run-edit-empty": ("ops", [ALIAS], [["j"] * 2, ["Enter"], ["e"], ["j"]]),
+    "run-edit-words": ("ops", [ALIAS, "$VISUAL=fakeedit -a  -b"], [["j"] * 3, ["e"]]),
+    "run-edit-fallback": ("ops", [ALIAS, "$-VISUAL", "$EDITOR=fakeedit"], [["j"], ["e"]]),
+    "run-edit-filter": ("ops", [ALIAS], [["/"], list("top"), ["Esc"], ["j"], ["e"], ["j"]]),
+    "run-shell": ("ops", [ALIAS, "$SHELL=fakeshell"], [["j"] * 2, ["!"], ["j"], ["!"], ["Enter"], ["!"], ["Left"], ["!"]]),
+    "run-shell-env": ("ops", ["-u", "$SHELL=fakeshell", "$NNNLVL=4"], [["Space"], ["!"], ["."], ["!"]]),
+    "run-shell-filter": ("ops", [ALIAS, "$SHELL=fakeshell"], [["/"], list("top"), ["Esc"], ["j"], ["!"], ["j"]]),
+    "run-shell-empty": ("ops", [ALIAS, "$SHELL=fakeshell"], [["j"] * 2, ["Enter"], ["!"]]),
+    "run-prompt": ("ops", [ALIAS], [["j"] * 3, ["]"], list("touch made"), ["Enter"], ["Enter"], list("touch -- a b"), ["Enter"], ["Enter"], ["Enter"]]),
+    "run-prompt-fail": ("ops", [ALIAS], [["j"], ["]"], list("false"), ["Enter"], ["Enter"], ["Esc"]]),
+    "run-prompt-each": ("ops", [ALIAS], [["Space"], ["j"], ["Space"], ["]"], list("touch %j.copy"), ["Enter"], ["Enter"], ["Enter"], ["a"], ["a"]]),
+    "run-prompt-all": ("ops", [ALIAS], [["j"], ["Space"], ["j"], ["Space"], ["]"], list("echo %J"), ["Enter"], ["Enter"], list("echo %J done"), ["Enter"], ["Enter"], ["Enter"]]),
+    "run-prompt-both": ("ops", [ALIAS], [["Space"], ["]"], list("echo %j %J"), ["Enter"]]),
+    "run-prompt-failed-each": ("ops", [ALIAS], [["Space"], ["]"], list("false %j"), ["Enter"], ["Enter"], ["Esc"]]),
+    "run-prompt-cancel": ("ops", [ALIAS], [["]"], ["Esc"], ["]"], ["Enter"], ["]"], list("abc"), ["C-u"], ["Enter"]]),
+    "run-prompt-edit": ("ops", [ALIAS], [["]"], list("ls zz"), ["BS"], ["BS"], ["C-a"], ["Delete"], ["Enter"], ["Enter"], ["Enter"]]),
+    "run-prompt-env": ("ops", [ALIAS], [["j"] * 2, ["]"], list("echo $nnn $d1 $NNN_INCLUDE_HIDDEN"), ["Enter"], ["Enter"], ["Enter"]]),
+    "run-prompt-filter": ("ops", [ALIAS], [["/"], list("top"), ["Esc"], ["j"], ["]"], list("touch top9"), ["Enter"], ["Enter"], ["Enter"]]),
+    "run-open": ("ops", [ALIAS], [["j"], ["o"], list("fakeedit -v"), ["Enter"], ["c"], ["o"], list("fakegui -w"), ["Enter"], ["g"], ["o"], list("fakegui"), ["Enter"], ["Enter"]]),
+    "run-open-cancel": ("ops", [ALIAS], [["o"], ["Esc"], ["o"], ["Enter"], ["o"], list("x/"), ["Enter"], ["o"], list("fakeedit"), ["Enter"], ["x"], ["o"], list("fakeedit"), ["Enter"], ["Esc"]]),
+    "run-open-empty": ("ops", [ALIAS], [["j"] * 2, ["Enter"], ["o"], ["C-o"]]),
+    "run-open-ctrl": ("ops", [ALIAS], [["j"], ["C-o"], list("fakeedit"), ["Enter"], ["c"]]),
     "ops-trash": ("ops", [ALIAS], [["j"] * 5, ["x"], ["y"], ["x"], ["n"], ["x"], ["Esc"], ["j"], ["x"], ["Enter"]]),
     "ops-trash-last": ("ops", [ALIAS], [["G"], ["x"], ["y"], ["x"], ["y"]]),
     "ops-trash-dir": ("ops", [ALIAS], [["x"], ["y"], ["x"], ["y"]]),
@@ -279,7 +302,7 @@ S = {
 }
 
 SHELL_LINE = ("quit", "quit-failing", "quit-cd", "quit-cd-file", "quit-quoted", "escape-twice", "escape-alt")
-OPENS = ("opener", "opener-odd", "filter-enter")
+OPENS = ("opener", "opener-odd", "filter-enter", "run-edit", "run-shell", "run-open")
 SELECTS = tuple(n for n in S if n.startswith("select") and n not in ("select-empty",))
 # the screen left after these is compared too: it has what the program printed
 PRINTS = ("select-quit-failing",)
@@ -323,6 +346,15 @@ def sides_dir(terminals):
     with open(opener, "w") as f:
         f.write('#!/bin/sh\nprintf "%s\\n" "$@" >> "$OPENED"\n')
     os.chmod(opener, 0o755)
+    # programs that say what they were given, for what is started from the list
+    fakes = {"fakeedit": 'printf "edit %s\\n" "$*" >> "$OPENED"\n',
+             "fakegui": 'sleep 0.3; printf "gui %s\\n" "$*" >> "$OPENED"\n',
+             "fakeshell": 'printf "shell nnn=%s PWD=%s d1=%s f1=%s lvl=%s hid=%s pref=%s args=%s\\n" "$nnn" "$PWD" "$d1" "$f1" "$NNNLVL" "$NNN_INCLUDE_HIDDEN" "$NNN_PREFER_SELECTION" "$#" >> "$OPENED"\n'}
+    for name, body in fakes.items():
+        path = os.path.join(d, name)
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n" + body)
+        os.chmod(path, 0o755)
     return d
 
 def files_state(tree, data):
@@ -379,8 +411,9 @@ def run(terminals, binary, name, d, tree, side):
     data = os.path.join(d, f"{side}.data")
     env = {"HOME": os.path.dirname(tree), "XDG_CONFIG_HOME": config, "XDG_DATA_HOME": data, "TZ": "UTC", "LC_ALL": "C.UTF-8",
            "NNN_COLORS": "2136", "NNN_FCOLORS": "c1e2272e006033f7c6d6abc4", "NNN_TRASH": "2",
-           "OPENED": os.path.join(d, f"{side}.opened")}
-    unset = [a[2:] for a in args if a.startswith("$-")]
+           "OPENED": os.path.join(d, f"{side}.opened"), "PATH": os.path.dirname(os.path.join(d, "x")) + ":" + os.environ["PATH"],
+           "VISUAL": "fakeedit", "SHELL": "/bin/sh"}
+    unset = ["NNNLVL", "nnn", "EDITOR"] + [a[2:] for a in args if a.startswith("$-")]
     for name_ in unset:
         env.pop(name_, None)
     env.update((k, fill(v, places)) for k, v in (a[1:].split("=", 1) for a in args if a.startswith("$") and not a.startswith("$-")))

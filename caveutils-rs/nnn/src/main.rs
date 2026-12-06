@@ -9,6 +9,7 @@ mod grid;
 mod keys;
 mod lines;
 mod ops;
+mod run;
 mod selection;
 mod sys;
 #[allow(dead_code)]
@@ -61,8 +62,8 @@ This is a port in progress: the list, moving around, the filter, the selection a
 NNN_CAPTION, NNN_SEL and NNN_TRASH are read as by the C version.";
 
 /// Keys of the C version that do nothing here yet.
-const NOT_YET: &str = "?!*:;=>]0'123456789BEJPRTbcefoprstuwz";
-const NOT_YET_CTRL: &str = "fnoqtwj";
+const NOT_YET: &str = "?*:;=>0'123456789BEJPRTbcfprstuwz";
+const NOT_YET_CTRL: &str = "fnqtwj";
 
 pub struct App {
     directory: PathBuf,
@@ -96,6 +97,10 @@ pub struct App {
     screen_rows: usize,
     /// Said on the status line until the next key.
     message: Option<String>,
+    /// After a command of `]` the screen is as it was before it, without the key hints; this holds what was marked.
+    stale: Option<Vec<Vec<u8>>>,
+    /// The status line is blank until the next key (the prompt that was there is gone).
+    blank: bool,
     counter: Counter,
     colours: Colours,
     /// The items of the corner, `NNN_BAR`.
@@ -482,6 +487,7 @@ impl App {
             return None;
         }
         self.message = None;
+        self.blank = false;
         if self.typing.is_some() {
             return self.type_key(key, screen);
         }
@@ -548,6 +554,10 @@ impl App {
                 self.filter.clear();
                 self.reload(rows);
             }
+            Char('e') => self.edit(),
+            Char('!') => self.shell(),
+            Char(']') => self.commands(),
+            Char('o') | Ctrl('o') => self.open_with(),
             Char('q') | Ctrl('q') => return Some(Quit::Leaving),
             Ctrl('g') => return Some(Quit::ToDirectory),
             Alt('q') => return Some(Quit::Staying),
@@ -566,19 +576,24 @@ fn run_job(tty: &mut term::Tty, directory: &Path, job: &Job) -> io::Result<bool>
     tty.restore();
     term::lend(true);
     let ran = (|| {
-        let status = Command::new(job.program).args(&job.args).current_dir(directory).stdin(tty.handle()?).stdout(tty.handle()?).status()?;
-        if !status.success() {
+        // a program that is not there ends the way the C version's child does: it does nothing and exits well
+        let succeeded = match Command::new(&job.program).args(&job.args).envs(job.env.iter().map(|(k, v)| (k, v))).current_dir(directory).stdin(tty.handle()?).stdout(tty.handle()?).status() {
+            Ok(status) => status.success(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+            Err(error) => return Err(error),
+        };
+        if job.confirm == ops::Confirm::Always || (job.confirm == ops::Confirm::Failure && !succeeded) {
             tty.send(b"\n'Enter' to continue")?;
             let mut terminal = tty.handle()?;
             let mut byte = [0u8];
             while io::Read::read(&mut terminal, &mut byte)? > 0 && byte[0] != b'\n' {}
         }
-        Ok(status.success())
+        Ok(succeeded)
     })();
     term::lend(false);
     tty.raw()?;
     tty.switch(ENTER_SCREEN, LEAVE_SCREEN)?;
-    ran.or_else(|error: io::Error| if error.kind() == io::ErrorKind::NotFound { Ok(false) } else { Err(error) })
+    ran
 }
 
 fn start_opener(path: &Path) -> io::Result<()> {
@@ -748,6 +763,8 @@ fn run() -> Result<ExitCode, String> {
         ask: None,
         job: None,
         message: None,
+        stale: None,
+        blank: false,
         counter: Counter::new(move || waker.wake()),
         colours: Colours::new(text("NNN_COLORS").as_deref(), text("NNN_FCOLORS").as_deref()),
         corner: text("NNN_BAR").unwrap_or_else(|| "time date disc cloc".into()),

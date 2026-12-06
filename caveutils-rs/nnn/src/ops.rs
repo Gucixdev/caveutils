@@ -12,7 +12,7 @@ use crate::keys::Key;
 use crate::{App, sys, trash, view, width};
 
 /// The longest path.
-const PATH_MAX: usize = 4096;
+pub const PATH_MAX: usize = 4096;
 /// The longest line that is edited.
 const LINE_MAX: usize = 256;
 /// Removing more files than this asks twice.
@@ -44,6 +44,17 @@ pub enum Ask {
     /// The name taken is there: `overwrite?`
     Overwrite { to: PathBuf, copy: bool },
     Line(Line),
+    /// `['g'ui]/'c'li?` for the command that was typed after `open with: `
+    Open(Vec<u8>),
+}
+
+/// What a line is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    Rename,
+    /// A command of `]`; `ran` is whether one was run before it.
+    Command { ran: bool },
+    OpenWith,
 }
 
 /// The line of rename, in the place of the status line.
@@ -53,12 +64,24 @@ pub struct Line {
     pub at: usize,
     /// The name was left as it was: it is asked for again as the name of a copy.
     copy: bool,
+    pub purpose: Purpose,
+}
+
+/// Whether a command waits for `Enter` when it ends, so that what it printed can be read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Confirm {
+    Never,
+    /// when it failed
+    Failure,
+    Always,
 }
 
 /// A command for the terminal; `then` is what is done with its result.
 pub struct Job {
-    pub program: &'static str,
+    pub program: OsString,
     pub args: Vec<OsString>,
+    pub env: Vec<(OsString, OsString)>,
+    pub confirm: Confirm,
     pub then: Then,
 }
 
@@ -67,6 +90,12 @@ pub enum Then {
     Current(PathBuf),
     /// What the selection was for. `single` is where the only file picked lands in this directory.
     Selection { single: Option<PathBuf> },
+    /// Nothing changed in the directory.
+    Nothing,
+    /// The directory may have changed: it is read again.
+    Reread,
+    /// A command of `]`; with `xargs` it was run on the selection, which is then done with if it worked.
+    Command { xargs: bool },
 }
 
 enum Which {
@@ -98,9 +127,9 @@ fn editable(name: &[u8]) -> Vec<char> {
 }
 
 impl Line {
-    fn new(prompt: &'static str, name: &[u8], copy: bool) -> Line {
+    pub fn new(prompt: &'static str, name: &[u8], copy: bool) -> Line {
         let text = editable(name);
-        Line { prompt, at: text.len(), text, copy }
+        Line { prompt, at: text.len(), text, copy, purpose: Purpose::Rename }
     }
 
     fn erase_before(&mut self) {
@@ -215,7 +244,7 @@ impl App {
         }
     }
 
-    fn ask(&mut self, ask: Ask, prompt: String) {
+    pub fn ask(&mut self, ask: Ask, prompt: String) {
         self.message = Some(prompt);
         self.ask = Some(ask);
     }
@@ -279,7 +308,7 @@ impl App {
     }
 
     fn selection_job(&mut self, file: &Path, script: String, single: Option<PathBuf>) {
-        self.job = Some(Job { program: "sh", args: vec!["-c".into(), script.into(), file.as_os_str().to_owned()], then: Then::Selection { single } });
+        self.job = Some(Job { program: "sh".into(), args: vec!["-c".into(), script.into(), file.as_os_str().to_owned()], env: Vec::new(), confirm: Confirm::Failure, then: Then::Selection { single } });
     }
 
     fn drop_selection(&mut self) {
@@ -299,6 +328,7 @@ impl App {
                 _ => {}
             },
             Ask::Sure { op, of, count, again } => self.sure_answered(op, of, count, again, key),
+            Ask::Open(command) => self.open_answered(command, key),
             Ask::Overwrite { to, copy } => {
                 if matches!(key, Key::Char('y' | 'Y')) {
                     self.rename_to(&to, copy, rows);
@@ -309,10 +339,10 @@ impl App {
                     self.message = Some(line.prompt.to_string());
                     self.ask = Some(Ask::Line(line));
                 }
-                Edit::Done => self.named(line, rows),
+                Edit::Done => self.line_done(line, rows),
                 Edit::Cancelled => {
                     line.text.clear();
-                    self.named(line, rows);
+                    self.line_done(line, rows);
                 }
             },
         }
@@ -354,7 +384,7 @@ impl App {
             self.removed_current(&path, failed);
         } else {
             let args = vec![format!("-vr{answer}").into(), "--".into(), path.clone().into_os_string()];
-            self.job = Some(Job { program: "rm", args, then: Then::Current(path) });
+            self.job = Some(Job { program: "rm".into(), args, env: Vec::new(), confirm: Confirm::Failure, then: Then::Current(path) });
         }
     }
 
@@ -427,6 +457,17 @@ impl App {
     pub fn finished(&mut self, then: Then, succeeded: bool) {
         match then {
             Then::Current(path) => self.removed_current(&path, None),
+            Then::Nothing => {}
+            Then::Reread => self.reread_here(),
+            Then::Command { xargs } => {
+                let mut marks = self.stale.take().unwrap_or_default();
+                if xargs && succeeded {
+                    marks.extend(self.selection.stored());
+                    self.drop_selection();
+                }
+                self.stale = Some(marks);
+                self.command_line(true);
+            }
             Then::Selection { single } => {
                 if !succeeded {
                     self.message = Some("failed!".into());
@@ -436,6 +477,23 @@ impl App {
                 self.after_selection(single);
             }
         }
+    }
+
+    fn line_done(&mut self, line: Line, rows: isize) {
+        match line.purpose {
+            Purpose::Rename => self.named(line, rows),
+            Purpose::Command { ran } => self.command_typed(line.bytes(), ran),
+            Purpose::OpenWith => self.open_with_typed(line.bytes()),
+        }
+    }
+
+    /// The directory is read again, whole, with the cursor where it was; the filter is not applied to it (what was typed
+    /// stays marked in the names).
+    pub fn reread_here(&mut self) {
+        self.described = None;
+        let rows = self.listed_rows(self.screen_rows);
+        let hover = self.hovered().map(|e| e.name_bytes().to_vec()).unwrap_or_default();
+        self.load(&hover, rows);
     }
 
     /// The directory is read again with the cursor on the file that came, or where it was.
