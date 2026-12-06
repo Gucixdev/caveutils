@@ -94,7 +94,9 @@ fn separated(o: &Opts) -> bool {
     let sides = window::sides_of(o.input_border);
     let input = o.input_border == window::Shape::Line || if above { sides.bottom } else { sides.top };
     let sides = window::sides_of(o.header_border);
-    input || (has_header(o) && !o.header_first && if above { sides.top } else { sides.bottom })
+    let lines = window::sides_of(o.header_lines_border.unwrap_or(window::Shape::None));
+    let box_next = o.layout != Layout::ReverseList && o.header.is_none() && o.header_lines > 0 && !o.header_hidden && if above { lines.top } else { lines.bottom };
+    input || box_next || (has_header(o) && !o.header_first && if above { sides.top } else { sides.bottom })
 }
 
 /// Whether the rule between the info and the list is drawn, unless it is told to be.
@@ -133,8 +135,9 @@ struct Unit {
     parts: Vec<Part>,
 }
 
-fn key_of(part: Part) -> usize {
+fn key_of(o: &Opts, part: Part) -> usize {
     match part {
+        Part::HeaderLines if o.header_lines_border.is_some() => 4,
         Part::List => 0,
         Part::Info | Part::Input | Part::InputRule => 1,
         Part::Header | Part::HeaderLines | Part::HeaderRule => 2,
@@ -150,13 +153,13 @@ fn visible(shape: window::Shape) -> bool {
 /// What surrounds the sections: those with a border of their own stand in it; the others are drawn inside the border of
 /// the list when nothing else has one, and next to it when something has.
 fn units(o: &Opts) -> Vec<Unit> {
-    let shapes = [o.list_border, o.input_border, o.header_border, o.footer_border];
+    let shapes = [o.list_border, o.input_border, o.header_border, o.footer_border, o.header_lines_border.unwrap_or(window::Shape::None)];
     let mut units: Vec<Unit> = Vec::new();
     for part in order(o) {
         if wanted(o, part) == 0 && part != Part::List {
             continue;
         }
-        let key = key_of(part);
+        let key = key_of(o, part);
         match units.last_mut() {
             Some(u) if u.key == key => u.parts.push(part),
             _ => units.push(Unit { key, shape: shapes[key], parts: vec![part] }),
@@ -483,7 +486,7 @@ pub fn draw(ui: &mut Ui) -> Option<(usize, usize)> {
         let priority = |u: &Unit| match (u.parts.contains(&Part::List), u.parts.len()) {
             (true, 1) => 4,
             (true, _) => 0,
-            _ => u.key,
+            _ => u.key.min(3),
         };
         let mut by: Vec<usize> = (0..units.len()).collect();
         by.sort_by_key(|&i| priority(&units[i]));
@@ -564,11 +567,11 @@ pub fn draw(ui: &mut Ui) -> Option<(usize, usize)> {
         let outer = Rect { x: 0, y, width: if visible(unit.shape) { narrow.width } else { w }, height: rows };
         let sides = window::sides_of(unit.shape);
         if visible(unit.shape) {
-            let slot = [Slot::ListBorder, Slot::InputBorder, Slot::HeaderBorder, Slot::FooterBorder][unit.key];
+            let slot = [Slot::ListBorder, Slot::InputBorder, Slot::HeaderBorder, Slot::FooterBorder, Slot::HeaderBorder][unit.key];
             frame::draw_border(&mut ui.screen, outer, sides, window::glyphs(unit.shape, unicode), look.of(slot));
-            let (text, pos) = &opts.labels[unit.key];
-            if (pos.bottom && sides.bottom) || (!pos.bottom && sides.top) {
-                let slot = [Slot::ListLabel, Slot::InputLabel, Slot::HeaderLabel, Slot::FooterLabel][unit.key];
+            let (text, pos) = &opts.labels[unit.key.min(3)];
+            if unit.key < 4 && (pos.bottom && sides.bottom) || (!pos.bottom && sides.top) {
+                let slot = [Slot::ListLabel, Slot::InputLabel, Slot::HeaderLabel, Slot::FooterLabel][unit.key.min(3)];
                 frame::draw_label(&mut ui.screen, outer, text, *pos, &look.ellipsis, look.of(slot));
             }
         }

@@ -158,6 +158,8 @@ pub struct Opts {
     pub list_border: Shape,
     pub input_border: Shape,
     pub header_border: Shape,
+    /// `--header-lines-border`: the lines of `--header-lines` in a section of their own.
+    pub header_lines_border: Option<Shape>,
     pub footer_border: Shape,
     /// The labels on those borders, with their places.
     pub labels: [(String, LabelPos); 4],
@@ -245,7 +247,7 @@ Other:     -f/--filter --print-query --accept-nth --read0 --print0 --ansi
 Not in fzf: --typos: a word of 5 characters or more written without ' ^ $ ! is also found with a mistake in it
            (a character wrong, missing, added, or two swapped), of 9 or more with two
 
-Not ported yet: {n} in --with-nth --header-lines-border --track --listen";
+Not ported yet: {n} in --with-nth --header-lines-border=line|inline --track --listen";
 
 #[derive(Clone, Copy)]
 enum Arg {
@@ -480,6 +482,7 @@ impl Opts {
             list_border: Shape::None,
             input_border: Shape::None,
             header_border: Shape::None,
+            header_lines_border: None,
             footer_border: Shape::Line,
             labels: Default::default(),
             default_border: Shape::Rounded,
@@ -677,7 +680,16 @@ impl Opts {
                     _ => self.footer_border = shape,
                 }
             }
-            "header-lines-border" => self.refuse("header-lines-border", !negated && value != b"none"),
+            "header-lines-border" => {
+                self.header_lines_border = if negated {
+                    None
+                } else {
+                    match self.section_border(name, &text, value.is_empty())? {
+                        Shape::Line => return Err("--header-lines-border=line is not ported yet".into()),
+                        shape => Some(shape),
+                    }
+                }
+            }
             "list-label" | "input-label" | "header-label" | "footer-label" => {
                 let n = ["list-label", "input-label", "header-label", "footer-label"].iter().position(|&l| l == name).unwrap_or(0);
                 self.labels[n].0 = if negated { String::new() } else { text.clone().into_owned() };
