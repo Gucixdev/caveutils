@@ -86,12 +86,11 @@ impl Kind {
         use Kind::*;
         matches!(
             self,
-            ChangeBorderLabel | ChangeHeaderLines | ChangeHeaderLabel | ChangeFooterLabel | ChangeInfoCommand | ChangeInputLabel
-                | ChangeListLabel | ChangeNth | ChangeWithNth | ChangePreviewLabel | ToggleTrack | ToggleTrackCurrent
+            ChangeHeaderLines | ChangeInfoCommand | ChangeNth | ChangeWithNth | ToggleTrack | ToggleTrackCurrent
                 | TrackCurrent | UntrackCurrent | Jump
-                | JumpAccept | TransformBorderLabel | TransformHeaderLines | TransformHeaderLabel | TransformFooterLabel
-                | TransformInfoCommand | TransformInputLabel | TransformListLabel | TransformNth | TransformWithNth
-                | TransformPreviewLabel | BgTransform | BgTransformBorderLabel | BgTransformGhost | BgTransformHeader
+                | JumpAccept | TransformHeaderLines
+                | TransformInfoCommand | TransformNth | TransformWithNth
+                | BgTransform | BgTransformBorderLabel | BgTransformGhost | BgTransformHeader
                 | BgTransformHeaderLines | BgTransformFooter | BgTransformHeaderLabel | BgTransformFooterLabel
                 | BgTransformInfoCommand | BgTransformInputLabel | BgTransformListLabel | BgTransformNth | BgTransformWithNth
                 | BgTransformPointer | BgTransformPreviewLabel | BgTransformPrompt | BgTransformQuery | BgTransformSearch | BgCancel

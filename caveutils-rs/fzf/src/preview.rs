@@ -670,6 +670,11 @@ fn frame(screen: &mut Screen, placed: &Placed, opts: &Opts, theme: &Theme) {
     }
     let style = on_preview(theme, Slot::PreviewBorder);
     crate::frame::draw_border(screen, outer, window.sides(), window::glyphs(window.border(), opts.unicode), style);
+    let (label, pos) = &opts.preview_label;
+    let sides = window.sides();
+    if (pos.bottom && sides.bottom) || (!pos.bottom && sides.top) {
+        crate::frame::draw_label(screen, outer, label, *pos, opts.ellipsis.as_deref().unwrap_or(if opts.unicode { "··" } else { ".." }), on_preview(theme, Slot::PreviewLabel));
+    }
 }
 
 #[cfg(test)]

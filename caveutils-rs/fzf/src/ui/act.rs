@@ -43,7 +43,8 @@ fn runs(kind: Kind) -> bool {
     matches!(
         kind,
         Transform | TransformGhost | TransformHeader | TransformFooter | TransformPointer | TransformPrompt | TransformQuery
-            | TransformSearch | Preview | ChangePreview | RefreshPreview | Execute | ExecuteSilent | ExecuteMulti | Reload
+            | TransformBorderLabel | TransformListLabel | TransformInputLabel | TransformHeaderLabel | TransformFooterLabel
+            | TransformPreviewLabel | TransformSearch | Preview | ChangePreview | RefreshPreview | Execute | ExecuteSilent | ExecuteMulti | Reload
             | ReloadSync | Become
     )
 }
@@ -415,6 +416,13 @@ impl Ui {
             K::ChangePointer => self.change_pointer(arg),
             K::ChangeHeader => self.change(|o| o.header = text_of(arg.as_bytes())),
             K::ChangeFooter => self.change(|o| o.footer = text_of(arg.as_bytes())),
+            K::ChangeBorderLabel | K::ChangeListLabel | K::ChangeInputLabel | K::ChangeHeaderLabel | K::ChangeFooterLabel
+            | K::ChangePreviewLabel => self.set_label(kind, arg.clone()),
+            K::TransformBorderLabel | K::TransformListLabel | K::TransformInputLabel | K::TransformHeaderLabel
+            | K::TransformFooterLabel | K::TransformPreviewLabel => {
+                let text = self.captured_line(arg, window);
+                self.set_label(kind, text);
+            }
             K::ShowHeader => self.change(|o| o.header_hidden = false),
             K::HideHeader => self.change(|o| o.header_hidden = true),
             K::ToggleHeader => self.change(|o| o.header_hidden = !o.header_hidden),
@@ -616,6 +624,19 @@ impl Ui {
     /// Changes an option while running.
     fn change(&mut self, how: impl FnOnce(&mut Opts)) {
         how(Arc::make_mut(&mut self.opts));
+    }
+
+    /// Sets the label of the border, of a section or of the preview window, whichever the action names.
+    fn set_label(&mut self, kind: Kind, text: String) {
+        use Kind::*;
+        self.change(|o| match kind {
+            ChangeBorderLabel | TransformBorderLabel => o.border_label = text,
+            ChangeListLabel | TransformListLabel => o.labels[0].0 = text,
+            ChangeInputLabel | TransformInputLabel => o.labels[1].0 = text,
+            ChangeHeaderLabel | TransformHeaderLabel => o.labels[2].0 = text,
+            ChangeFooterLabel | TransformFooterLabel => o.labels[3].0 = text,
+            _ => o.preview_label.0 = text,
+        });
     }
 
     /// Whether the key could be typed, which `put` without an argument needs.

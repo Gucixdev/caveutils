@@ -150,6 +150,8 @@ pub struct Opts {
     pub border: Shape,
     pub border_label: String,
     pub border_label_pos: LabelPos,
+    /// The label of the preview window and its place.
+    pub preview_label: (String, LabelPos),
     pub no_input: bool,
     pub colors: Vec<String>,
     pub no_color: bool,
@@ -204,7 +206,7 @@ Search:    -x -e -i +i --smart-case --literal --scheme --algo -n/--nth --with-nt
            --tiebreak
 Interface: -q/--query -1/--select-1 -0/--exit-0 --sync -m/--multi[=N] --cycle --no-mouse --expect --layout --reverse
            --height --min-height --info --inline-info --prompt --pointer --marker --marker-multi-line --gutter --gutter-raw --ellipsis --ghost
-           --separator --scrollbar --header --header-lines --header-first --footer --list-border --input-border --header-border --footer-border[=SHAPE] --list-label --input-label --header-label --footer-label (-pos) --style=default|minimal|full[:SHAPE] --no-input
+           --separator --scrollbar --header --header-lines --header-first --footer --list-border --input-border --header-border --footer-border[=SHAPE] --list-label --input-label --header-label --footer-label --preview-label (-pos) --style=default|minimal|full[:SHAPE] --no-input
            --color --no-color --highlight-line --no-bold --no-unicode --tabstop --keep-right --no-hscroll --hscroll-off
            --scroll-off --disabled
 Keys:      --bind --toggle-sort
@@ -213,7 +215,7 @@ Other:     -f/--filter --print-query --accept-nth --read0 --print0 --ansi
 Not in fzf: --typos: a word of 5 characters or more written without ' ^ $ ! is also found with a mistake in it
            (a character wrong, missing, added, or two swapped), of 9 or more with two
 
-Not ported yet: --preview-label --header-lines-border --gap --track --history --listen";
+Not ported yet: --header-lines-border --gap --track --history --listen";
 
 #[derive(Clone, Copy)]
 enum Arg {
@@ -250,7 +252,7 @@ const INTERFACE: &[(&str, char, Arg)] = &[
     ("color", '\0', Arg::One), ("black", '\0', Arg::None), ("highlight-line", '\0', Arg::None), ("wrap", '\0', Arg::Maybe), ("wrap-word", '\0', Arg::None),
     ("wrap-sign", '\0', Arg::One), ("preview-wrap-sign", '\0', Arg::One), ("multi-line", '\0', Arg::None),
     ("gap", '\0', Arg::Maybe), ("history", '\0', Arg::One), ("history-size", '\0', Arg::One), ("preview", '\0', Arg::One),
-    ("preview-window", '\0', Arg::One), ("preview-label", '\0', Arg::One), ("preview-border", '\0', Arg::Maybe), ("bind", '\0', Arg::One), ("hints", '\0', Arg::Maybe),
+    ("preview-window", '\0', Arg::One), ("preview-label", '\0', Arg::One), ("preview-label-pos", '\0', Arg::One), ("preview-border", '\0', Arg::Maybe), ("bind", '\0', Arg::One), ("hints", '\0', Arg::Maybe),
     ("unicode", '\0', Arg::None), ("listen", '\0', Arg::Maybe), ("with-shell", '\0', Arg::One), ("bold", '\0', Arg::None),
     ("scrollbar", '\0', Arg::Maybe), ("separator", '\0', Arg::One), ("ghost", '\0', Arg::One), ("style", '\0', Arg::One),
     ("tmux", '\0', Arg::Maybe), ("walker", '\0', Arg::One), ("walker-root", '\0', Arg::One), ("walker-skip", '\0', Arg::One),
@@ -444,6 +446,7 @@ impl Opts {
             border: Shape::None,
             border_label: String::new(),
             border_label_pos: LabelPos::default(),
+            preview_label: Default::default(),
             no_input: false,
             colors: Vec::new(),
             no_color: false,
@@ -639,7 +642,8 @@ impl Opts {
                 let shape = window::shape(&text).ok_or_else(|| format!("invalid border style: {text}"))?;
                 self.preview_window.set_shape(shape);
             }
-            "preview-label" => self.refuse("preview-label", !negated && !value.is_empty()),
+            "preview-label" => self.preview_label.0 = if negated { String::new() } else { text.clone().into_owned() },
+            "preview-label-pos" => self.preview_label.1 = parse_label_pos(&text)?,
             "with-shell" => self.with_shell = (!negated && !value.is_empty()).then(|| text.into_owned()),
             "track" => self.refuse("track", !negated),
             "id-nth" => self.refuse("id-nth", !negated),
