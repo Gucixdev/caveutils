@@ -1,0 +1,57 @@
+#!/usr/bin/env -S python3 -I
+"""walkcheck - the built-in walker (`--walker`, `--walker-root`, `--walker-skip`) against the original fzf, on a
+made-up tree with hidden directories, links, a loop and a link that leads nowhere.
+
+    fzf/walkcheck
+
+Env: RS_FZF (default target/release/fzf), GO_FZF (default /usr/bin/fzf).
+"""
+import os, pty, shutil, subprocess, sys, tempfile
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RS = os.environ.get("RS_FZF", os.path.join(HERE, "target/release/fzf"))
+GO = os.environ.get("GO_FZF") or ("/usr/bin/fzf" if os.path.exists("/usr/bin/fzf") else shutil.which("fzf"))
+
+CASES = [
+    "", "--walker=file", "--walker=dir", "--walker=file,dir", "--walker=file,dir,follow", "--walker=file,hidden",
+    "--walker=file,follow", "--walker=dir,follow,hidden", "--walker=file,dir,follow,hidden --walker-skip=a",
+    "--walker=file --walker-root=a other", "--walker=file,hidden --walker-skip=", "--walker=dir,hidden --walker-root=a/b",
+    "--walker=file --walker-skip=f1,f7", "--walker=file --walker-root=a/", "--walker=file,dir --walker-root=./a",
+    "--walker=file,dir --walker-root=.", "--walker=file,dir --walker-root=a --walker-root=other", "--walker=",
+    "--walker=bogus", "--walker=file,dir --walker-root=/nonexistent", "--walker=file --walker-root=f1",
+]
+
+
+def tree(root):
+    for d in ("a/b", ".hid/in", ".git/x", "node_modules/m", "other"):
+        os.makedirs(os.path.join(root, d))
+    for f in ("f1", "a/f2", "a/b/f3", ".hid/in/f4", ".git/x/f5", "node_modules/m/f6", ".dot", "other/f7"):
+        open(os.path.join(root, f), "w").close()
+    os.symlink("../other", os.path.join(root, "a/lnk"))
+    os.symlink("f1", os.path.join(root, "a/flink"))
+    os.symlink("..", os.path.join(root, "other/up"))
+
+
+def run(binary, root, args):
+    _, slave = pty.openpty()
+    env = {**os.environ, "FZF_DEFAULT_COMMAND": "", "FZF_DEFAULT_OPTS": ""}
+    p = subprocess.run([binary, "-f", ""] + args.split(), stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=root, env=env, timeout=30)
+    return sorted(p.stdout.decode().split("\n"))
+
+
+def main():
+    if not GO:
+        sys.exit("walkcheck: no original fzf to compare with")
+    bad = 0
+    with tempfile.TemporaryDirectory() as root:
+        tree(root)
+        for args in CASES:
+            want, got = run(GO, root, args), run(RS, root, args)
+            if want != got:
+                bad += 1
+                print("FAIL", args or "(default)", "\n  original:", " ".join(want), "\n  ours:    ", " ".join(got))
+    print(f"walkcheck: {len(CASES) - bad}/{len(CASES)} the same as {GO}")
+    sys.exit(1 if bad else 0)
+
+
+main()

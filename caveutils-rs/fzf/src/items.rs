@@ -3,10 +3,11 @@
 
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::{self, ErrorKind, IsTerminal, Read};
+use std::io::{self, ErrorKind, IsTerminal, Read, Write};
 use std::os::fd::{AsFd, AsRawFd};
 use std::path::{Path, PathBuf};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::process::CommandExt;
@@ -15,6 +16,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::opts::Walker;
 use crate::scan::find2;
 use crate::term::{self, Waker};
 
@@ -152,13 +154,30 @@ fn leads_on(here: &Path, link: &Path, seen: &mut HashSet<PathBuf>) -> bool {
     !from.starts_with(&to) && seen.insert(to)
 }
 
-/// The files below the current directory, as fzf lists them when nothing is piped in.
-fn walk(cutter: &mut Cutter) {
+/// What the walker finds below the directories it starts from, as fzf lists it when nothing is piped in: files and
+/// directories as `--walker` says, a directory with a slash at its end, the starting directory itself unless it is `.`.
+fn walk(walker: &Walker, separator: u8, hand_out: &mut dyn FnMut(Vec<u8>) -> bool) {
     let mut out = Vec::new();
-    let mut pending = vec![PathBuf::new()];
     let mut since = Instant::now();
     // directories reached through links
     let mut seen = HashSet::new();
+    let roots: Vec<PathBuf> = if walker.roots.is_empty() { vec![PathBuf::new()] } else { walker.roots.iter().map(|r| clean(r)).collect() };
+    let mut pending: Vec<PathBuf> = Vec::new();
+    for root in roots.into_iter().rev() {
+        let here = if root.as_os_str().is_empty() { Path::new(".") } else { &root };
+        let Ok(meta) = std::fs::metadata(here) else { continue };
+        if meta.is_dir() {
+            if walker.dir && !root.as_os_str().is_empty() {
+                out.extend_from_slice(root.as_os_str().as_encoded_bytes());
+                out.push(b'/');
+                out.push(separator);
+            }
+            pending.push(root);
+        } else if walker.file {
+            out.extend_from_slice(root.as_os_str().as_encoded_bytes());
+            out.push(separator);
+        }
+    }
     while let Some(dir) = pending.pop() {
         let here = if dir.as_os_str().is_empty() { Path::new(".") } else { &dir };
         let Ok(entries) = std::fs::read_dir(here) else { continue };
@@ -169,36 +188,54 @@ fn walk(cutter: &mut Cutter) {
             let Ok(mut kind) = entry.file_type() else { continue };
             let linked = kind.is_symlink();
             if linked {
-                match std::fs::metadata(&path) {
-                    Ok(m) => kind = m.file_type(),
-                    Err(_) => continue,
+                // a link that leads nowhere is listed as a file
+                if let Ok(m) = std::fs::metadata(&path) {
+                    kind = m.file_type();
                 }
             }
             if kind.is_dir() {
-                let skip = name == ".git" || name == "node_modules";
-                if !skip && (!linked || leads_on(here, &path, &mut seen)) {
-                    below.push(path);
+                let bytes = name.as_encoded_bytes();
+                let skip = walker.skip.iter().any(|s| s == bytes) || (!walker.hidden && bytes.first() == Some(&b'.'));
+                if skip || (linked && !(walker.follow && leads_on(here, &path, &mut seen))) {
+                    continue;
                 }
-            } else {
+                if walker.dir {
+                    out.extend_from_slice(path.as_os_str().as_encoded_bytes());
+                    out.push(b'/');
+                    out.push(separator);
+                }
+                below.push(path);
+            } else if walker.file {
                 out.extend_from_slice(path.as_os_str().as_encoded_bytes());
-                out.push(cutter.separator);
+                out.push(separator);
             }
         }
         below.sort_unstable_by(|a, b| b.cmp(a));
         pending.append(&mut below);
         if out.len() >= CHUNK || (!out.is_empty() && since.elapsed() >= PATIENCE) {
-            if !cutter.hand_out(std::mem::take(&mut out)) {
+            if !hand_out(std::mem::take(&mut out)) {
                 return;
             }
             since = Instant::now();
         }
     }
     if !out.is_empty() {
-        cutter.hand_out(out);
+        hand_out(out);
     }
 }
 
-fn read(cutter: &mut Cutter) -> io::Result<()> {
+/// A path without the `.` parts and the slash at its end, as `filepath.Clean` leaves it; `.` alone is the empty path.
+fn clean(path: &[u8]) -> PathBuf {
+    let mut kept = PathBuf::new();
+    for part in Path::new(OsStr::from_bytes(path)).components() {
+        if !matches!(part, std::path::Component::CurDir) {
+            kept.push(part);
+        }
+    }
+    kept
+}
+
+fn read(cutter: &mut Cutter, walker: &Walker) -> io::Result<()> {
     let stdin = io::stdin();
     if !stdin.is_terminal() {
         let input = File::from(stdin.as_fd().try_clone_to_owned()?);
@@ -206,7 +243,7 @@ fn read(cutter: &mut Cutter) -> io::Result<()> {
     }
     let command = std::env::var_os("FZF_DEFAULT_COMMAND").filter(|c| !c.is_empty());
     let Some(command) = command else {
-        walk(cutter);
+        walk(walker, cutter.separator, &mut |out| cutter.hand_out(out));
         return Ok(());
     };
     let shell = std::env::var_os("SHELL").filter(|s| !s.is_empty()).unwrap_or_else(|| "sh".into());
@@ -217,11 +254,25 @@ fn read(cutter: &mut Cutter) -> io::Result<()> {
     result
 }
 
+/// What the candidates are when standard input is a terminal and the filter has to read them: the output of
+/// `$FZF_DEFAULT_COMMAND`, else what the walker finds. The command is left to finish by itself.
+pub fn from_terminal(walker: Walker, separator: u8) -> io::Result<Box<dyn Read>> {
+    if let Some(command) = std::env::var_os("FZF_DEFAULT_COMMAND").filter(|c| !c.is_empty()) {
+        let shell = std::env::var_os("SHELL").filter(|s| !s.is_empty()).unwrap_or_else(|| "sh".into());
+        let mut child = Command::new(shell).arg("-c").arg(command).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+        let output = child.stdout.take().ok_or_else(|| io::Error::other("the command has no output"))?;
+        return Ok(Box::new(output));
+    }
+    let (reader, mut writer) = std::io::pipe()?;
+    std::thread::spawn(move || walk(&walker, separator, &mut |out| writer.write_all(&out).is_ok()));
+    Ok(Box::new(reader))
+}
+
 /// Starts the reading thread. It is left behind when the process ends, wherever it is.
-pub fn start(separator: u8, header_lines: usize, to: Sender<Feed>, waker: Waker) {
+pub fn start(separator: u8, header_lines: usize, walker: Walker, to: Sender<Feed>, waker: Waker) {
     std::thread::spawn(move || {
         let mut cutter = Cutter { separator, headers: header_lines, count: 0, to, waker };
-        let error = read(&mut cutter).err().map(|e| format!("cannot read the input: {e}"));
+        let error = read(&mut cutter, &walker).err().map(|e| format!("cannot read the input: {e}"));
         let _ = cutter.to.send(Feed::Done(error));
         cutter.waker.wake();
     });

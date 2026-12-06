@@ -14,6 +14,7 @@ cargo build --release          # target/release/fzf
 fzf/test                       # unit tests, the suite of the C version, random comparison with the C and Go fzf,
                                # and with feet installed the screen comparison
 fzf/uitest                     # the interface and the original given the same keys: same cells, cursor and output
+fzf/walkcheck                  # the built-in walker (--walker, --walker-root, --walker-skip) against the original
 fzf/typocheck                  # --typos against the same worked out the slow way; --rank LIST measures the order
 fzf/bench                      # time against both, filter mode
 fzf/latency                    # the interface: time to the first picture and from each key to the next one
@@ -25,8 +26,8 @@ It does not replace the installed `fzf` yet. The interface does what the origina
 `--wrap` and `--wrap=word` (`--wrap-sign`, `toggle-wrap`, paging by lines), lines with newlines (`--read0`,
 `--no-multi-line`, `--marker-multi-line`, `toggle-multi-line`), `--raw` (`toggle-raw`, `--gutter-raw`, `up-match`), `--border` (every shape, `--border-label` and its position, `line` under `--height`), `--list-border`, `--input-border`,
 `--header-border`, `--footer-border` and `--preview-label` with their labels (and the `change-`/`transform-` actions for them), `--style=default|minimal|full`, `--margin`, `--padding`,
-`--bash`, `--zsh` and `--fish` (they print the scripts of the original; the options those scripts use are not all
-ported yet), `--expect`, `--select-1`, `--exit-0`, `--accept-nth`, line editing, the mouse, `--preview` with
+`--walker`, `--walker-root` and `--walker-skip` (the built-in walker, also under `-f`), `--bash`, `--zsh` and `--fish`
+(the scripts of the original; CTRL-T, CTRL-R and ALT-C of the bash one were driven in a private shell), `--expect`, `--select-1`, `--exit-0`, `--accept-nth`, line editing, the mouse, `--preview` with
 `--preview-window`
 (places, sizes, borders, wrapping, scrolling by shift-up/down and the wheel, the placeholders and `FZF_*` variables),
 and `--bind` with its events, `reload`, `execute`, `become`, the `transform` actions, `--disabled` and `--no-input`.

@@ -1037,7 +1037,7 @@ pub fn run(opts: Opts) -> Result<ExitCode, String> {
         None => None,
     };
     if opts.start_reload.is_none() {
-        items::start(if opts.read0 { 0 } else { b'\n' }, opts.header_lines, to, another()?);
+        items::start(if opts.read0 { 0 } else { b'\n' }, opts.header_lines, opts.walker.clone(), to, another()?);
     }
     let query: Vec<char> = String::from_utf8_lossy(&opts.query).chars().collect();
     let mut ui = Ui {

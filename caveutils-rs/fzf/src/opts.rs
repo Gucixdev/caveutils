@@ -79,6 +79,25 @@ pub struct Height {
     pub short_of: bool,
 }
 
+/// What the built-in walker lists, from `--walker`, `--walker-root` and `--walker-skip`.
+#[derive(Clone)]
+pub struct Walker {
+    pub file: bool,
+    pub dir: bool,
+    pub follow: bool,
+    pub hidden: bool,
+    /// Where it starts; none means the current directory.
+    pub roots: Vec<Vec<u8>>,
+    /// The names of directories it does not enter.
+    pub skip: Vec<Vec<u8>>,
+}
+
+impl Default for Walker {
+    fn default() -> Walker {
+        Walker { file: true, dir: false, follow: true, hidden: true, roots: Vec::new(), skip: vec![b".git".to_vec(), b"node_modules".to_vec()] }
+    }
+}
+
 #[derive(Clone)]
 pub struct Opts {
     pub query: Vec<u8>,
@@ -152,6 +171,7 @@ pub struct Opts {
     pub border_label_pos: LabelPos,
     /// The label of the preview window and its place.
     pub preview_label: (String, LabelPos),
+    pub walker: Walker,
     pub no_input: bool,
     pub colors: Vec<String>,
     pub no_color: bool,
@@ -447,6 +467,7 @@ impl Opts {
             border_label: String::new(),
             border_label_pos: LabelPos::default(),
             preview_label: Default::default(),
+            walker: Walker::default(),
             no_input: false,
             colors: Vec::new(),
             no_color: false,
@@ -659,6 +680,26 @@ impl Opts {
             "wrap-sign" => self.wrap_sign = Some(text.clone().into_owned()),
             "preview-wrap-sign" => self.preview_wrap_sign = Some(text.clone().into_owned()),
             "multi-line" => self.multi_line = !negated,
+            "walker" if !negated => {
+                let mut walker = Walker { file: false, follow: false, hidden: false, ..Walker::default() };
+                for word in text.split(',').filter(|w| !w.is_empty()) {
+                    match word {
+                        "file" => walker.file = true,
+                        "dir" => walker.dir = true,
+                        "follow" => walker.follow = true,
+                        "hidden" => walker.hidden = true,
+                        _ => return Err(format!("invalid walker option: {word}")),
+                    }
+                }
+                if !walker.file && !walker.dir {
+                    return Err("at least one of 'file' or 'dir' should be specified".into());
+                }
+                walker.roots = std::mem::take(&mut self.walker.roots);
+                walker.skip = std::mem::take(&mut self.walker.skip);
+                self.walker = walker;
+            }
+            "walker-root" if !negated => self.walker.roots = vec![value.to_vec()],
+            "walker-skip" if !negated => self.walker.skip = value.split(|&b| b == b',').filter(|n| !n.is_empty()).map(<[u8]>::to_vec).collect(),
             "gap" => self.refuse("gap", !negated),
             "history" => self.refuse("history", !negated),
             "hints" => self.refuse("hints", !negated),
@@ -856,6 +897,13 @@ fn apply(opts: &mut Opts, args: &[Vec<u8>]) -> Result<Option<&'static str>, Stri
             "zsh" if !negated => return Ok(Some(script(include_str!("shell/key-bindings-and-completion.zsh")))),
             "fish" if !negated => return Ok(Some(script(include_str!("shell/key-bindings.fish")))),
             _ => opts.set(name, value, negated)?,
+        }
+        // the words that follow --walker-root are more directories to start from
+        if name == "walker-root" && !negated {
+            while let Some(more) = args.get(i).filter(|a| !a.is_empty() && !matches!(a[0], b'-' | b'+')) {
+                opts.walker.roots.push(more.clone());
+                i += 1;
+            }
         }
     }
     Ok(None)

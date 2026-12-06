@@ -48,9 +48,10 @@ fn filter(opts: &Opts, query: &[u8]) -> Result<ExitCode, String> {
         None => {
             let stdin = io::stdin();
             if stdin.is_terminal() {
-                return Err("no input to filter (pipe candidates to fzf -f)".into());
+                items::from_terminal(opts.walker.clone(), if opts.read0 { 0 } else { b'\n' }).map_err(|e| format!("cannot read the input: {e}"))?
+            } else {
+                Box::new(stdin.lock())
             }
-            Box::new(stdin.lock())
         }
     };
     let pattern = Pattern::new(opts, query);
