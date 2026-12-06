@@ -62,6 +62,13 @@ pub struct Matches {
     heads: BinaryHeap<Reverse<(u64, usize, u32)>>,
     /// Unsorted results: the number of matches before each chunk.
     before: Vec<usize>,
+    /// Raw mode: every line in the order of the input, and whether it matched.
+    raw: Option<Raw>,
+}
+
+struct Raw {
+    order: Vec<(u32, u32)>,
+    hit: Vec<bool>,
 }
 
 impl Matches {
@@ -94,6 +101,16 @@ impl Matches {
 
     /// The chunk and the line in it of the match at a place in the order.
     fn locate(&mut self, at: usize) -> Option<(usize, usize)> {
+        if let Some(raw) = &self.raw {
+            let n = raw.order.len();
+            let (c, line) = *raw.order.get(if self.tac { n.checked_sub(at + 1)? } else { at })?;
+            return Some((c as usize, line as usize));
+        }
+        self.locate_match(at)
+    }
+
+    /// The chunk and the line in it of the match at a place in the order of the matches.
+    fn locate_match(&mut self, at: usize) -> Option<(usize, usize)> {
         if at >= self.found {
             return None;
         }
@@ -121,6 +138,50 @@ impl Matches {
         Some((c, line))
     }
 
+    /// How many places the list has: the matches, or with raw mode every line.
+    pub fn len(&self) -> usize {
+        self.raw.as_ref().map_or(self.found, |r| r.order.len())
+    }
+
+    pub fn is_raw(&self) -> bool {
+        self.raw.is_some()
+    }
+
+    /// Whether the line at a place matched; in raw mode the others are shown too.
+    pub fn hit(&self, at: usize) -> bool {
+        self.raw.as_ref().is_none_or(|r| r.hit[if self.tac { r.hit.len() - 1 - at } else { at }])
+    }
+
+    /// Lists every line, in the order of the input, the ones that did not match or were taken out with them.
+    fn make_raw(&mut self) {
+        let (mut order, mut hit) = (Vec::new(), Vec::new());
+        for (c, chunk) in self.chunks.iter().enumerate() {
+            let mut matched = vec![false; chunk.len()];
+            match &*self.hits[c] {
+                Hits::All => matched.fill(true),
+                Hits::Some(v) => v.iter().for_each(|h| matched[h.line as usize] = true),
+            }
+            for (line, m) in matched.into_iter().enumerate() {
+                // what was taken out stays in the list, as one that did not match
+                order.push((c as u32, line as u32));
+                hit.push(m);
+            }
+        }
+        self.raw = Some(Raw { order, hit });
+    }
+
+    /// The match at a place among the matches only, which in raw mode is not a place of the list.
+    pub fn matched(&mut self, at: usize) -> Option<(usize, &[u8])> {
+        let (c, line) = self.locate_match(at)?;
+        let chunk = &self.chunks[c];
+        Some((chunk.first + line, chunk.line(line)))
+    }
+
+    /// The place in the list of the line with that number in the input.
+    pub fn place_of(&mut self, id: usize) -> Option<usize> {
+        (0..self.len()).find(|&at| self.get(at).is_some_and(|(i, _)| i == id))
+    }
+
     /// The line at a place in the order and its number in the input.
     pub fn get(&mut self, at: usize) -> Option<(usize, &[u8])> {
         let (c, line) = self.locate(at)?;
@@ -133,6 +194,7 @@ impl Matches {
 #[derive(Clone, Default)]
 struct Rules {
     sort: bool,
+    raw: bool,
     /// Which input the lines are of: it changes when the input is read anew.
     input: u64,
     /// The numbers of the lines that were taken out of the input.
@@ -255,7 +317,11 @@ fn answer(opts: &Opts, memory: &mut Vec<Remembered>, request: Request, latest: &
         held -= memory.remove(0).hits.iter().map(|h| h.held()).sum::<usize>();
     }
     let hits = if rules.denied.is_empty() { hits } else { hits.into_iter().zip(&chunks).map(|(h, c)| without(&rules.denied, c, h)).collect() };
-    Some(Matches::new(id, query, chunks, hits, sorted, opts.tac))
+    let mut matches = Matches::new(id, query, chunks, hits, sorted, opts.tac);
+    if rules.raw {
+        matches.make_raw();
+    }
+    Some(matches)
 }
 
 pub struct Matcher {
@@ -275,7 +341,7 @@ impl Matcher {
         let (answers, results) = mpsc::channel();
         let latest = Arc::new(AtomicU64::new(0));
         let current = latest.clone();
-        let rules = Rules { sort: opts.sort, ..Rules::default() };
+        let rules = Rules { sort: opts.sort, raw: opts.raw, ..Rules::default() };
         std::thread::spawn(move || {
             let mut memory = Vec::new();
             let mut own = Opts::clone(&opts);
@@ -302,6 +368,17 @@ impl Matcher {
 
     pub fn sorts(&self) -> bool {
         self.rules.sort
+    }
+
+    pub fn raw(&self) -> bool {
+        self.rules.raw
+    }
+
+    pub fn set_raw(&mut self, on: bool) {
+        if self.rules.raw != on {
+            self.rules.raw = on;
+            self.changed = true;
+        }
     }
 
     pub fn toggle_sort(&mut self) {

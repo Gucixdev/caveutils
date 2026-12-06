@@ -104,6 +104,8 @@ pub struct Ui {
     pub wrap: crate::opts::Wrap,
     /// The columns of the first row of a wrapped item and of the others, as drawn last.
     pub wrap_caps: (usize, usize),
+    /// After raw mode was switched: the line the pointer goes back to when the new list comes, and its row on the screen.
+    pub focus: Option<(usize, usize, bool)>,
     /// The row of the prompt in the picture there is.
     pub prompt_row: Option<usize>,
     clicked: Option<(usize, Instant)>,
@@ -221,7 +223,15 @@ impl Ui {
         // the pointer stays at its place in the results, whatever is there now
         self.searching = matches.chunks() < asked.chunks;
         self.matches = matches;
-        self.current = self.current.min(self.matches.found.saturating_sub(1));
+        self.current = self.current.min(self.matches.len().saturating_sub(1));
+        if let Some((id, row, raw)) = self.focus.filter(|f| f.2 == self.matches.is_raw()) {
+            self.focus = None;
+            if let Some(place) = self.matches.place_of(id) {
+                self.current = place;
+                self.top = place.saturating_sub(row);
+            }
+            let _ = raw;
+        }
         if !self.searching && !reading {
             match self.matches.found {
                 0 => self.happened(Event::Zero),
@@ -373,7 +383,7 @@ impl Ui {
 
     /// Moves the pointer by so many places in the results. With `--cycle` it goes round from either end.
     fn step(&mut self, by: isize, cycle: bool) {
-        let n = self.matches.found;
+        let n = self.matches.len();
         if n == 0 {
             return;
         }
@@ -522,7 +532,7 @@ impl Ui {
             return None;
         }
         let found = if wants.matched { self.matches.found } else { 0 };
-        let matched: Vec<usize> = (0..found).filter_map(|at| self.matches.get(at).map(|(id, _)| id)).collect();
+        let matched: Vec<usize> = (0..found).filter_map(|at| self.matches.matched(at).map(|(id, _)| id)).collect();
         let item = |id: usize| Item { index: Some(opts.header_lines + id), line: self.line(id) };
         let current = [focus.map(item).unwrap_or_default()];
         let mut selected: Vec<Item> = chosen.into_iter().map(item).collect();
@@ -605,7 +615,7 @@ impl Ui {
         let on_list = list.holds(column, row);
         match key.code {
             Code::ScrollUp | Code::ScrollDown => {
-                if on_list && self.matches.found > 0 {
+                if on_list && self.matches.len() > 0 {
                     return self.key(key, window);
                 }
                 // with the scrollbar next to it
@@ -621,7 +631,7 @@ impl Ui {
                     return None;
                 }
                 self.settle(None);
-                let place = self.list.place(row - list.y, self.top, &self.lines).filter(|&p| p < self.matches.found)?;
+                let place = self.list.place(row - list.y, self.top, &self.lines).filter(|&p| p < self.matches.len())?;
                 let moved = place != self.current;
                 self.current = place;
                 let double = key.code == Code::Click && self.clicked.is_some_and(|(r, when)| r == row && when.elapsed() < DOUBLE_CLICK);
@@ -883,9 +893,14 @@ fn session(ui: &mut Ui, window: &mut Window) -> Result<Outcome, String> {
         if holding && !ui.reading {
             ui.settle(None);
             if opts.select_1 && ui.matches.found == 1 {
+                if let Some(at) = (0..ui.matches.len()).find(|&at| ui.matches.hit(at)) {
+                    ui.current = at;
+                }
                 return Ok(Outcome::Accept(None));
             }
             if opts.exit_0 && ui.matches.found == 0 {
+                // nothing matched, and the lines that did not are not an answer
+                ui.current = ui.matches.len();
                 return Ok(Outcome::Accept(None));
             }
             holding = false;
@@ -1050,6 +1065,7 @@ pub fn run(opts: Opts) -> Result<ExitCode, String> {
         lines: Vec::new(),
         wrap: opts.wrap,
         wrap_caps: (0, 0),
+        focus: None,
         prompt_row: None,
         clicked: None,
         started: Instant::now(),

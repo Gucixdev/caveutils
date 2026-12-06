@@ -255,12 +255,12 @@ impl Ui {
             K::Abort => return Some(Outcome::Abort),
             K::Accept => return Some(self.accept()),
             K::AcceptNonEmpty => {
-                if !self.selected.is_empty() || self.matches.found > 0 || (!self.reading && self.total == 0) {
+                if !self.selected.is_empty() || self.matches.len() > 0 || (!self.reading && self.total == 0) {
                     return Some(self.accept());
                 }
             }
             K::AcceptOrPrintQuery => {
-                if !self.selected.is_empty() || self.matches.found > 0 {
+                if !self.selected.is_empty() || self.matches.len() > 0 {
                     return Some(self.accept());
                 }
                 return Some(Outcome::Query);
@@ -332,8 +332,10 @@ impl Ui {
                 }
             }
 
-            K::Up | K::UpMatch => self.up(1, true),
-            K::Down | K::DownMatch => self.up(-1, true),
+            K::Up => self.up(1, true),
+            K::Down => self.up(-1, true),
+            K::UpMatch => self.up_match(1),
+            K::DownMatch => self.up_match(-1),
             K::PageUp => self.paged(self.page(), 1),
             K::PageDown => self.paged(self.page(), -1),
             K::HalfPageUp => self.paged(self.half_page(), 1),
@@ -342,11 +344,11 @@ impl Ui {
             K::OffsetDown => self.offset(-1),
             K::OffsetMiddle => self.top = self.current.saturating_sub(self.list.rows.saturating_sub(1) / 2),
             K::First | K::Best => self.current = 0,
-            K::Last => self.current = self.matches.found.saturating_sub(1),
+            K::Last => self.current = self.matches.len().saturating_sub(1),
             K::Position => {
                 if let Ok(n) = arg.trim().parse::<i64>() {
-                    let at = if n > 0 { n - 1 } else if n < 0 { n + self.matches.found as i64 } else { 0 };
-                    self.current = (at.max(0) as usize).min(self.matches.found.saturating_sub(1));
+                    let at = if n > 0 { n - 1 } else if n < 0 { n + self.matches.len() as i64 } else { 0 };
+                    self.current = (at.max(0) as usize).min(self.matches.len().saturating_sub(1));
                 }
             }
             K::PrevSelected | K::NextSelected => self.to_selected(kind == K::NextSelected),
@@ -528,6 +530,17 @@ impl Ui {
                     _ => Wrap::Word,
                 };
             }
+            K::ToggleRaw | K::EnableRaw | K::DisableRaw => {
+                let on = match kind {
+                    K::ToggleRaw => !self.matcher.raw(),
+                    K::EnableRaw => true,
+                    _ => false,
+                };
+                if on != self.matcher.raw() {
+                    self.switch_raw(on);
+                }
+            }
+            K::ToggleMultiLine => self.change(|o| o.multi_line = !o.multi_line),
             K::TogglePreviewWrap | K::TogglePreviewWrapWord => {
                 if self.window_shown() {
                     self.change(|o| {
@@ -560,6 +573,39 @@ impl Ui {
         }
         self.finish(kind, query);
         None
+    }
+
+    /// Raw mode on or off. The pointer stays on its line, or when that is not a match, goes to the nearest one.
+    fn switch_raw(&mut self, on: bool) {
+        let row = self.current.saturating_sub(self.top);
+        let at = (0..self.matches.len())
+            .flat_map(|d| [self.current + d, self.current.wrapping_sub(d)])
+            .filter(|&p| p < self.matches.len())
+            .find(|&p| on || self.matches.hit(p));
+        if let Some(id) = at.and_then(|p| self.matches.get(p).map(|(id, _)| id)) {
+            self.focus = Some((id, row, on));
+        }
+        self.matcher.set_raw(on);
+        self.dirty = true;
+    }
+
+    /// Up or down to the next line that matched; where raw mode lists the others, they are passed over.
+    fn up_match(&mut self, by: isize) {
+        if !self.matches.is_raw() {
+            return self.up(by, true);
+        }
+        let (current, top) = (self.current, self.top);
+        for _ in 0..self.matches.len() {
+            let before = self.current;
+            self.up(by, true);
+            if self.current == before {
+                break;
+            }
+            if self.matches.hit(self.current) {
+                return;
+            }
+        }
+        (self.current, self.top) = (current, top);
     }
 
     fn accept(&mut self) -> Outcome {
@@ -618,7 +664,7 @@ impl Ui {
             return self.up(dir * rows_to_move, false);
         }
         let rows = self.list.rows;
-        let found = self.matches.found;
+        let found = self.matches.len();
         if found == 0 || rows == 0 {
             return;
         }
@@ -663,7 +709,7 @@ impl Ui {
 
     /// Scrolls the list the least that shows the pointer with its lines of margin, the items being wrapped.
     fn constrain(&mut self, pattern: &Pattern) {
-        let (rows, found, scroll_off, current, top) = (self.list.rows, self.matches.found, self.opts.scroll_off, self.current, self.top);
+        let (rows, found, scroll_off, current, top) = (self.list.rows, self.matches.len(), self.opts.scroll_off, self.current, self.top);
         let mut heights = std::collections::HashMap::new();
         self.top = draw::scrolled_lines(top, current, rows, found, scroll_off, &mut |p| {
             *heights.entry(p).or_insert_with(|| draw::wrapped_height(self, pattern, p))
@@ -678,7 +724,7 @@ impl Ui {
     /// the original does it.
     fn offset(&mut self, up: isize) {
         let by = if self.opts.layout == Layout::Default { up } else { -up };
-        let (rows, found) = (self.list.rows, self.matches.found);
+        let (rows, found) = (self.list.rows, self.matches.len());
         let wanted = self.top as isize + by;
         let top = wanted.clamp(0, found as isize) as usize;
         let settled = if !self.spans() {
@@ -696,7 +742,7 @@ impl Ui {
     }
 
     fn to_selected(&mut self, next: bool) {
-        let n = self.matches.found;
+        let n = self.matches.len();
         if self.selected.is_empty() || n == 0 {
             return;
         }
@@ -711,7 +757,8 @@ impl Ui {
     }
 
     fn all(&mut self, kind: Kind) {
-        let matched: Vec<usize> = (0..self.matches.found).filter_map(|at| self.matches.get(at).map(|(id, _)| id)).collect();
+        let found = self.matches.found;
+        let matched: Vec<usize> = (0..found).filter_map(|at| self.matches.matched(at).map(|(id, _)| id)).collect();
         match kind {
             Kind::SelectAll => {
                 for id in matched {

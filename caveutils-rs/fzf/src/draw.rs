@@ -168,6 +168,13 @@ struct Glyph {
 /// Turns a text into styled characters: colours from escape codes, matched characters, tabs. Returns the columns of all
 /// and the column at which the character `mark` starts.
 #[allow(clippy::too_many_arguments)]
+/// A line that did not match, in raw mode, is dim; what the query found in it, if anything, is not.
+fn undim_hits(cells: &mut [Glyph], hit: bool) {
+    if !hit {
+        cells.iter_mut().filter(|g| g.hit).for_each(|g| g.style.attr &= !DIM);
+    }
+}
+
 fn glyphs(text: &[u8], spans: &[Span], matched: &[usize], base: Style, hl: Style, tabstop: usize, mark: usize, out: &mut Vec<Glyph>) -> (usize, usize) {
     out.clear();
     let (mut at, mut index, mut columns, mut marked, mut span, mut next) = (0, 0, 0, None, 0, 0);
@@ -281,6 +288,8 @@ struct Look<'t> {
     pointer: String,
     marker: String,
     gutter: String,
+    /// Raw mode: the gutter of the rows that are not the current one.
+    gutter_raw: Option<String>,
     ellipsis: String,
     indent: usize,
     pointer_width: usize,
@@ -326,6 +335,7 @@ pub fn draw(ui: &mut Ui) -> Option<(usize, usize)> {
         indent: pointer_width + text_width(&marker),
         pointer_width,
         gutter: pick(&opts.gutter, "▌", " "),
+        gutter_raw: ui.matches.is_raw().then(|| pick(&opts.gutter_raw, "▖", ":")),
         ellipsis: pick(&opts.ellipsis, "··", ".."),
         pointer,
         marker,
@@ -457,6 +467,8 @@ fn decorate(ui: &mut Ui, look: &Look, row: usize, current: bool, marker: Option<
     };
     if current {
         ui.screen.text(0, row, &look.pointer, sign(Slot::Pointer), width);
+    } else if let Some(raw) = &look.gutter_raw {
+        ui.screen.text(0, row, raw, look.of(Slot::Gutter), look.pointer_width);
     } else if !opts.unicode && opts.gutter.is_none() && theme[Slot::Gutter].fg >= 0 {
         // without the half block the gutter is a blank on a ground of its colour
         let ground = Style::new(look.plain.fg, theme[Slot::Gutter].fg, 0);
@@ -489,7 +501,7 @@ fn item_styles(selected: bool, look: &Look, current: bool) -> (Style, Style) {
 fn list(ui: &mut Ui, look: &Look, pattern: &Pattern, y: usize, rows: usize) {
     let opts = ui.opts.clone();
     ui.list = ListArea { y, rows, bottom_up: opts.layout == Layout::Default };
-    let found = ui.matches.found;
+    let found = ui.matches.len();
     if ui.spans() {
         return wrapped_list(ui, look, pattern, rows);
     }
@@ -508,11 +520,14 @@ fn list(ui: &mut Ui, look: &Look, pattern: &Pattern, y: usize, rows: usize) {
         let current = place == ui.current;
         let selected = ui.selected.contains_key(&id);
         let (base, hl) = item_styles(selected, look, current);
+        let hit = ui.matches.hit(place);
+        let base = if hit { base } else { Style { attr: base.attr | DIM, ..base } };
         decorate(ui, look, row, current, selected.then_some(look.marker.as_str()), base, room);
 
         let last = pattern.positions(&shown, &mut work, &mut matched);
         let mark = if matched.is_empty() { usize::MAX } else { last };
         let (mut total, end) = glyphs(&shown, &spans, &matched, base, hl, opts.tabstop, mark, &mut cells);
+        undim_hits(&mut cells, hit);
         total += flatten(&mut cells);
         let want = if opts.hscroll && !matched.is_empty() { end + 1 } else { 0 };
         let cut = Cut { ellipsis: &look.ellipsis, want, keep_right: opts.keep_right, margin: opts.hscroll_off, style: base };
@@ -613,10 +628,13 @@ fn wrap_item(ui: &mut Ui, look: &Look, pattern: &Pattern, place: usize, sign: us
     let spans = pattern.display(text, shown);
     let current = place == ui.current;
     let (base, hl) = item_styles(ui.selected.contains_key(&id), look, current);
+    let hit = ui.matches.hit(place);
+    let base = if hit { base } else { Style { attr: base.attr | DIM, ..base } };
     let last = pattern.positions(shown, work, matched);
     let mark = if matched.is_empty() { usize::MAX } else { last };
     let mut cells = Vec::new();
     glyphs(shown, &spans, matched, base, hl, opts.tabstop, mark, &mut cells);
+    undim_hits(&mut cells, hit);
     let lines = split_item(ui, look, &mut cells, sign);
     Some(Wrapped { id, cells, lines })
 }
@@ -679,7 +697,7 @@ fn room_for(look: &Look, width: usize, opts: &Opts) -> usize {
 
 fn wrapped_list(ui: &mut Ui, look: &Look, pattern: &Pattern, rows: usize) {
     let opts = ui.opts.clone();
-    let found = ui.matches.found;
+    let found = ui.matches.len();
     let width = ui.screen.width;
     let reserve = usize::from(!opts.list_scrollbar().is_empty());
     let room = width.saturating_sub(look.indent + reserve);

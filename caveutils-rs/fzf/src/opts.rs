@@ -117,6 +117,7 @@ pub struct Opts {
     pub pointer: Option<String>,
     pub marker: Option<String>,
     pub gutter: Option<String>,
+    pub gutter_raw: Option<String>,
     pub ellipsis: Option<String>,
     pub scrollbar: Option<String>,
     /// The command of `--preview`.
@@ -152,6 +153,7 @@ pub struct Opts {
     pub preview_wrap_sign: Option<String>,
     /// `--no-multi-line` turns it off: an item of several lines is shown as one.
     pub multi_line: bool,
+    pub raw: bool,
     pub marker_multi_line: Option<String>,
     pub unicode: bool,
     pub bold: bool,
@@ -193,7 +195,7 @@ const HELP: &str = "usage: fzf [options] < candidates
 Search:    -x -e -i +i --smart-case --literal --scheme --algo -n/--nth --with-nth -d/--delimiter --tac +s/--no-sort
            --tiebreak
 Interface: -q/--query -1/--select-1 -0/--exit-0 --sync -m/--multi[=N] --cycle --no-mouse --expect --layout --reverse
-           --height --min-height --info --inline-info --prompt --pointer --marker --marker-multi-line --gutter --ellipsis --ghost
+           --height --min-height --info --inline-info --prompt --pointer --marker --marker-multi-line --gutter --gutter-raw --ellipsis --ghost
            --separator --scrollbar --header --header-lines --header-first --footer --footer-border=line|none --no-input
            --color --no-color --highlight-line --no-bold --no-unicode --tabstop --keep-right --no-hscroll --hscroll-off
            --scroll-off --disabled
@@ -241,7 +243,7 @@ const INTERFACE: &[(&str, char, Arg)] = &[
     ("unicode", '\0', Arg::None), ("listen", '\0', Arg::Maybe), ("with-shell", '\0', Arg::One), ("bold", '\0', Arg::None),
     ("scrollbar", '\0', Arg::Maybe), ("separator", '\0', Arg::One), ("ghost", '\0', Arg::One), ("style", '\0', Arg::One),
     ("tmux", '\0', Arg::Maybe), ("walker", '\0', Arg::One), ("walker-root", '\0', Arg::One), ("walker-skip", '\0', Arg::One),
-    ("pointer-size", '\0', Arg::One), ("gutter", '\0', Arg::One), ("raw", '\0', Arg::None), ("jump-labels", '\0', Arg::One),
+    ("pointer-size", '\0', Arg::One), ("gutter", '\0', Arg::One), ("gutter-raw", '\0', Arg::One), ("raw", '\0', Arg::None), ("jump-labels", '\0', Arg::One),
     ("no-preview", '\0', Arg::None), ("bash", '\0', Arg::None), ("zsh", '\0', Arg::None), ("fish", '\0', Arg::None),
     ("input", '\0', Arg::None), ("enabled", '\0', Arg::None), ("phony", '\0', Arg::None), ("toggle-sort", '\0', Arg::One),
 ];
@@ -387,6 +389,7 @@ impl Opts {
             wrap_sign: None,
             preview_wrap_sign: None,
             multi_line: true,
+            raw: false,
             marker_multi_line: None,
             disabled: false,
             tabstop: 8,
@@ -406,6 +409,7 @@ impl Opts {
             pointer: None,
             marker: None,
             gutter: None,
+            gutter_raw: None,
             ellipsis: None,
             scrollbar: None,
             preview: None,
@@ -563,6 +567,7 @@ impl Opts {
             "marker" => self.marker = Some(text.into_owned()),
             "marker-multi-line" => self.marker_multi_line = Some(text.into_owned()),
             "gutter" => self.gutter = Some(text.into_owned()),
+            "gutter-raw" => self.gutter_raw = Some(text.into_owned()),
             "ellipsis" => self.ellipsis = Some(text.into_owned()),
             "ghost" => self.ghost = if negated { String::new() } else { text.into_owned() },
             "scrollbar" if negated => self.scrollbar = Some(String::new()),
@@ -627,7 +632,7 @@ impl Opts {
             "history" => self.refuse("history", !negated),
             "hints" => self.refuse("hints", !negated),
             "listen" => self.refuse("listen", !negated),
-            "raw" => self.refuse("raw", !negated),
+            "raw" => self.raw = !negated,
             "filepath-word" => self.refuse("filepath-word", !negated),
             "black" => self.refuse("black", !negated),
             // what is left changes nothing without the parts above, or nothing here at all

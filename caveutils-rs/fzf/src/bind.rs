@@ -88,7 +88,7 @@ impl Kind {
             self,
             ChangeBorderLabel | ChangeHeaderLines | ChangeHeaderLabel | ChangeFooterLabel | ChangeInfoCommand | ChangeInputLabel
                 | ChangeListLabel | ChangeNth | ChangeWithNth | ChangePreviewLabel | ToggleTrack | ToggleTrackCurrent
-                | ToggleMultiLine | ToggleRaw | EnableRaw | DisableRaw | TrackCurrent | UntrackCurrent | Jump
+                | TrackCurrent | UntrackCurrent | Jump
                 | JumpAccept | TransformBorderLabel | TransformHeaderLines | TransformHeaderLabel | TransformFooterLabel
                 | TransformInfoCommand | TransformInputLabel | TransformListLabel | TransformNth | TransformWithNth
                 | TransformPreviewLabel | BgTransform | BgTransformBorderLabel | BgTransformGhost | BgTransformHeader
