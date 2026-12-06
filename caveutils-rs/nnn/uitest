@@ -276,6 +276,22 @@ S = {
     "ops-rename-filter": ("ops", [ALIAS], [["/"], ["t"], ["o"], ["p"], ["Esc"], ["j"], ["C-r"], ["C-u"], list("filtered"), ["Enter"]]),
     "ops-rename-empty": ("ops", [ALIAS], [["j"] * 2, ["Enter"], ["C-r"], ["x"]]),
     "ops-rename-locked": ("ops", [ALIAS], [["j"] * 3, ["Enter"], ["C-r"], ["C-u"], list("nope"), ["Enter"], ["C-r"], ["C-u"], list("../moved"), ["Enter"]]),
+
+    "session-save-load": ("ops", [ALIAS], [["j"] * 3, ["s"], ["s"], list("w1"), ["Enter"], ["G"], ["s"], ["l"], list("w1"), ["Enter"], ["s"], ["s"]]),
+    "session-menu": ("ops", [ALIAS], [["s"], ["x"], ["j"], ["s"], ["s"], ["Enter"], ["s"], ["s"], ["Esc"], ["s"], ["l"], ["Enter"], ["s"], ["l"], list("nothere"), ["Enter"], ["s"], ["l"], ["Esc"]]),
+    "session-other-dir": ("ops", [ALIAS], [["Enter"], ["j"], ["s"], ["s"], list("deep"), ["Enter"], ["Left"], ["G"], ["s"], ["l"], list("deep"), ["Enter"], ["Left"], ["Left"]]),
+    "session-restore": ("ops", [ALIAS], [["Enter"], ["j"], ["s"], ["l"], list("nothere"), ["Enter"], ["Left"], ["s"], ["r"], ["Left"], ["s"], ["r"]]),
+    "session-last": ("ops", [ALIAS], [["j"] * 3, ["s"], ["s"], list("w1"), ["Enter"], ["G"], ["s"], ["l"], list("w1"), ["Enter"], ["s"], ["l"], list("@"), ["Enter"], ["G"], ["s"], ["r"], ["s"], ["r"]]),
+    "session-filter": ("ops", [ALIAS], [["/"], list("top"), ["Esc"], ["j"], ["s"], ["s"], list("f"), ["Enter"], ["~"], ["s"], ["l"], list("f"), ["Enter"], ["j"]]),
+    "session-settings": ("ops", [ALIAS], [["."], ["l"], ["d"], ["s"], ["s"], list("set"), ["Enter"], ["."], ["l"], ["d"], ["s"], ["l"], list("set"), ["Enter"]]),
+    "session-rename": ("ops", [ALIAS], [["j"], ["s"], ["s"], list("w1"), ["Enter"], ["s"], ["l"], list("w1"), ["Enter"], ["s"], ["s"], ["C-e"], ["2"], ["Enter"], ["s"], ["s"], ["C-a"], ["C-k"], ["Enter"]]),
+    "session-start-persistent": ("ops", [ALIAS, "-S"], [["Enter"], ["j"], ["q"], ["@again-Hdiu -S"], ["Left"]]),
+    "session-start-named": ("ops", [ALIAS], [["Enter"], ["j"], ["s"], ["s"], list("wk"), ["Enter"], ["q"], ["@again-Hdiu -s wk"], ["Left"], ["q"], ["@again-Hdiu -swk"]]),
+    "session-start-path": ("ops", [ALIAS], [["Enter"], ["j"], ["s"], ["s"], list("wk"), ["Enter"], ["q"], ["@again-Hdiu -s wk TREE/b"]]),
+    "session-start-missing": ("ops", [ALIAS], [["j"], ["q"], ["@again-Hdiu -s nothere"], ["j"]]),
+    "session-start-both": ("ops", [ALIAS, "-S", "-s", "keep"], [["Enter"], ["j"], ["q"], ["@again-Hdiu -s keep"], ["Left"], ["j"], ["q"], ["@again-Hdiu -S -s keep"]]),
+    "session-start-settings": ("ops", ["-S"], [["."], ["d"], ["l"], ["j"], ["q"], ["@again-S"], ["j"]]),
+    "session-start-gone": ("ops", [ALIAS, "-S"], [["Enter"], ["j"], ["x"], ["y"], ["q"]]),
 }
 
 SHELL_LINE = ("quit", "quit-failing", "quit-cd", "quit-cd-file", "quit-quoted", "escape-twice", "escape-alt")
@@ -325,9 +341,12 @@ def sides_dir(terminals):
     os.chmod(opener, 0o755)
     return d
 
-def files_state(tree, data):
+def files_state(tree, data, config):
     """What the tree holds and what the trash holds: names, modes, links and contents (not times)."""
     lines = []
+    sessions = os.path.join(config, "nnn/sessions")
+    if os.path.isdir(sessions):
+        lines += [f"session/{n}" for n in sorted(os.listdir(sessions))]
     for top, label in ((tree, "tree"), (data, "trash")):
         for dirpath, dirs, files in os.walk(top):
             dirs.sort()
@@ -384,14 +403,18 @@ def run(terminals, binary, name, d, tree, side):
     for name_ in unset:
         env.pop(name_, None)
     env.update((k, fill(v, places)) for k, v in (a[1:].split("=", 1) for a in args if a.startswith("$") and not a.startswith("$-")))
-    words = [binary, *(fill(a, places) for a in args if not a.startswith("$"))]
-    command = " ".join(["env", *(f"-u {n}" for n in unset), *(shlex.quote(f"{k}={v}") for k, v in env.items()), *map(shlex.quote, words)])
     code = os.path.join(d, f"{side}.code")
     script = os.path.join(d, f"{side}.sh")
-    with open(script, "w") as f:
-        f.write(f"cd {shlex.quote(tree)}\n{command} 2> {shlex.quote(d)}/{side}.err\n"
-                f"echo $? > {shlex.quote(code)}.new; mv {shlex.quote(code)}.new {shlex.quote(code)}\nexec sleep 600\n")
-    terminals.start(side, width, height, script)
+
+    def launch(given):
+        words = [binary, *(fill(a, places) for a in given if not a.startswith("$"))]
+        command = " ".join(["env", *(f"-u {n}" for n in unset), *(shlex.quote(f"{k}={v}") for k, v in env.items()), *map(shlex.quote, words)])
+        with open(script, "w") as f:
+            f.write(f"cd {shlex.quote(tree)}\n{command} 2>> {shlex.quote(d)}/{side}.err\n"
+                    f"echo $? > {shlex.quote(code)}.new; mv {shlex.quote(code)}.new {shlex.quote(code)}\nexec sleep 600\n")
+        terminals.start(side, width, height, script)
+
+    launch(args)
 
     def snapshot():
         screen = terminals.feet("capture", "-s", side, "--ansi")
@@ -412,6 +435,17 @@ def run(terminals, binary, name, d, tree, side):
 
     states = []
     for step in [None, *steps]:
+        if step is not None and step[0].startswith("@again"):
+            # the program that ended is started once more, with these arguments
+            for _ in range(100):
+                if os.path.exists(code):
+                    break
+                time.sleep(0.1)
+            terminals.kill(side)
+            if os.path.exists(code):
+                os.unlink(code)
+            launch([a for a in step[0][6:].split(" ") if a])
+            step = []
         if step is not None:
             if os.path.exists(code):
                 states.append(("ended before its keys", None, None, None))
@@ -427,7 +461,7 @@ def run(terminals, binary, name, d, tree, side):
         screen, cursor, ended = settle()
         selection = os.path.join(config, "nnn/.selection")
         selected = open(selection, "rb").read() if os.path.exists(selection) else None
-        files = files_state(tree, data) if S[name][0] in ("ops", "many") else ""
+        files = files_state(tree, data, config) if S[name][0] in ("ops", "many") else ""
         if ended and name not in PRINTS:
             # what is left on the screen after the program is not compared
             states.append(("ended", None, selected, files))
