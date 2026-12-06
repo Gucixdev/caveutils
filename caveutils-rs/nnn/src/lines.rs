@@ -106,16 +106,10 @@ impl Counter {
 
     /// The lines of an entry of `directory`; asks for them when they are not known.
     pub fn of(&mut self, directory: &Path, entry: &Entry) -> Lines {
-        if entry.kind() != FILE {
-            return Lines::None;
-        }
-        if entry.size == 0 {
-            return Lines::Counted(0);
-        }
-        if entry.size > LONGEST || (entry.mode & 0o111 != 0 && entry.size > LONGEST_SCRIPT) || binary_name(entry.name_bytes()) {
-            return Lines::None;
-        }
-        let key = Key { device: entry.device, inode: entry.inode, modified: entry.modified, size: entry.size };
+        let key = match without_reading(entry) {
+            Ok(lines) => return lines,
+            Err(key) => key,
+        };
         *self.known.entry(key).or_insert_with(|| {
             let path = directory.join(OsStr::from_bytes(entry.name_bytes()));
             match self.ask.send((self.round.load(Ordering::Relaxed), key, path)) {
@@ -124,6 +118,36 @@ impl Counter {
             }
         })
     }
+
+    /// The same, counted now when not known yet: a filter on the lines cannot wait.
+    pub fn at_once(&mut self, directory: &Path, entry: &Entry) -> Lines {
+        let key = match without_reading(entry) {
+            Ok(lines) => return lines,
+            Err(key) => key,
+        };
+        match self.known.get(&key) {
+            Some(&lines) if lines != Lines::NotYet => lines,
+            _ => {
+                let lines = count_file(&directory.join(OsStr::from_bytes(entry.name_bytes())));
+                self.known.insert(key, lines);
+                lines
+            }
+        }
+    }
+}
+
+/// What is known of an entry without reading it; for a file that has to be read, what its count is kept under.
+fn without_reading(entry: &Entry) -> Result<Lines, Key> {
+    if entry.kind() != FILE {
+        return Ok(Lines::None);
+    }
+    if entry.size == 0 {
+        return Ok(Lines::Counted(0));
+    }
+    if entry.size > LONGEST || (entry.mode & 0o111 != 0 && entry.size > LONGEST_SCRIPT) || binary_name(entry.name_bytes()) {
+        return Ok(Lines::None);
+    }
+    Err(Key { device: entry.device, inode: entry.inode, modified: entry.modified, size: entry.size })
 }
 
 /// Whether the name ends like a file that is not text.

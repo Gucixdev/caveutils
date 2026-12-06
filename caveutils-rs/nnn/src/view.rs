@@ -1,11 +1,12 @@
-//! What is on the screen: the contexts and the path, the list with its columns, the status line and the key hints.
-//! The places and colours are those of `redraw` and `statusbar` in `nnn.c`.
+//! What is on the screen: the contexts and the path, the list with its columns, the status line or the prompt of the
+//! filter, and the key hints. The places and colours are those of `redraw`, `statusbar` and `showfilter` in `nnn.c`.
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use crate::entry::{self, Entry};
+use crate::filter;
 use crate::format;
 use crate::grid::{Grid, Style};
 use crate::lines::Lines;
@@ -243,15 +244,28 @@ fn draw_entry(grid: &mut Grid, row: isize, app: &mut App, index: usize, details:
         };
         column = grid.put(row, column, &columns, style);
     }
-    // the place of the mark of a selected entry
-    column = grid.put(row, column, " ", Style::default());
+    let selected = app.selection.count() > 0 && app.selection.contains(app.path_of(entry).as_os_str().as_bytes());
+    column = match selected {
+        true => grid.put(row, column, "+", Style::default().reverse().bold()),
+        false => grid.put(row, column, " ", Style::default()),
+    };
     let (mut style, mark) = look(entry, &app.colours);
     if index == app.cursor.at {
         style = style.reverse().bold();
     }
     // a column before the name and one for the mark after it, which a name without a mark may use
     let room = grid.columns.saturating_sub(details.columns() + 2) + usize::from(mark.is_none());
-    column = grid.put(row, column, fitting(&printable(entry.name_bytes()), room), style);
+    let name = printable(entry.name_bytes());
+    let filter = app.typing.as_ref().and_then(|p| p.before.as_ref()).unwrap_or(&app.filter);
+    let dim = filter::matched(filter, &entry.name);
+    if dim.contains(&true) {
+        for (i, c) in fitting(&name, room).chars().enumerate() {
+            let style = if dim.get(i) == Some(&true) { style.dim() } else { style };
+            column = grid.put(row, column, c.encode_utf8(&mut [0; 4]), style);
+        }
+    } else {
+        column = grid.put(row, column, fitting(&name, room), style);
+    }
     if let Some(mark) = mark {
         grid.put(row, column, mark.encode_utf8(&mut [0; 4]), Style::default());
     }
@@ -272,7 +286,7 @@ fn corner(app: &mut App) -> String {
             },
             "cloc" => {
                 let (mut total, mut partial) = (0, false);
-                for entry in &app.entries {
+                for entry in &app.entries[..app.listed] {
                     match app.counter.of(&app.directory, entry) {
                         Lines::Counted(n) => total += n,
                         Lines::NotYet => partial = true,
@@ -281,7 +295,7 @@ fn corner(app: &mut App) -> String {
                 }
                 format!("{}{} loc", if partial { "~" } else { "" }, format::count(total))
             }
-            "items" => format!("{} items", app.entries.len()),
+            "items" => format!("{} items", app.listed),
             "load" => match std::fs::read_to_string("/proc/loadavg").ok().and_then(|l| l.split(' ').next().map(str::to_string)) {
                 Some(load) => format!("load {load}"),
                 None => continue,
@@ -312,14 +326,14 @@ fn draw_list(grid: &mut Grid, app: &mut App) {
     }
     let details = Details::fitting(app.detail, columns);
     let first = app.cursor.first;
-    let end = app.entries.len().min(first + rows.max(0) as usize);
+    let end = app.listed.min(first + rows.max(0) as usize);
     for (line, index) in (first..end).enumerate() {
         draw_entry(grid, top + 1 + line as isize, app, index, details);
     }
-    if end < app.entries.len() {
+    if end < app.listed {
         grid.put(list_end - 2, 0, "v", Style::default());
     }
-    if app.detail && !app.entries.is_empty() {
+    if app.detail && app.listed > 0 {
         grid.put(top + 1 + (app.cursor.at - first) as isize, 0, ">", Style::default().bold());
     }
 
@@ -387,7 +401,7 @@ fn draw_status(grid: &mut Grid, app: &mut App) {
     let style = app.colours.current();
     // set when the space after a size has been stepped back over, which makes curses clear even in the last row
     let mut back = false;
-    let end = if app.entries.is_empty() {
+    let end = if app.listed == 0 {
         grid.flow((last, 0), "0/0", style)
     } else {
         if app.file_info && last > 0 {
@@ -396,7 +410,15 @@ fn draw_status(grid: &mut Grid, app: &mut App) {
         }
         let entry = &app.entries[app.cursor.at];
         let hidden = if app.shown.hidden { "H " } else { "" };
-        let mut at = grid.flow((last, 0), &format!("{}/{} {hidden}Name A-Z ", app.cursor.at + 1, app.entries.len()), style);
+        let mut at = grid.flow((last, 0), &format!("{}/{} ", app.cursor.at + 1, app.listed), style);
+        let count = app.selection.count();
+        if app.selection.on || count > 0 {
+            let mark = if app.selection.range.is_some() { "*" } else if app.selection.on { "+" } else { "" };
+            let count = if count > 0 { count.to_string() } else { String::new() };
+            at = grid.flow(at, &format!(" {mark}{count} "), style.reverse());
+            at = grid.flow(at, " ", style);
+        }
+        at = grid.flow(at, &format!("{hidden}Name A-Z "), style);
         at = grid.flow(at, &sys::date_time(entry.modified, false), if entry.young { style.reverse() } else { style });
         at = grid.flow(at, &format!(" {} ", format::permissions(entry.mode, 'l')), style);
         let name = OsStr::from_bytes(entry.name_bytes());
@@ -441,14 +463,48 @@ fn draw_status(grid: &mut Grid, app: &mut App) {
     }
 }
 
-pub fn draw(grid: &mut Grid, app: &mut App) {
+/// The prompt of the filter in the place of the status line, and over the line above it what `file` says and how the
+/// list is ordered, or how the filter matches. Returns where the prompt ends.
+fn draw_prompt(grid: &mut Grid, app: &mut App) -> Option<(usize, usize)> {
+    let last = grid.rows.checked_sub(HINT_ROWS as usize + 1)?;
+    if last > 0 {
+        let info = if app.file_info && app.listed > 0 { app.describe() } else { String::new() };
+        let hidden = if app.shown.hidden { "H" } else { "" };
+        let right = if info.is_empty() {
+            format!("{hidden}{}", app.filter.described())
+        } else {
+            grid.flow((last - 1, 2), &info, app.colours.current());
+            if app.shown.hidden { "H ".into() } else { String::new() }
+        };
+        if let Some(column) = grid.columns.checked_sub(right.len()) {
+            grid.flow((last - 1, column), &right, app.colours.current());
+        }
+    }
+    let unmatched = app.typing.as_ref().is_some_and(|p| p.unmatched);
+    let style = app.colours.current();
+    let end = grid.flow((last, 0), &app.filter.prompt(), if unmatched { style.reverse() } else { style });
+    clear_after(grid, end);
+    Some(end)
+}
+
+/// Draws the whole screen; returns where the cursor of the terminal is to be seen.
+pub fn draw(grid: &mut Grid, app: &mut App) -> Option<(usize, usize)> {
     let rows = app.listed_rows(grid.rows);
-    app.cursor.go(app.cursor.at as isize, app.entries.len(), rows, true);
+    app.cursor.go(app.cursor.at as isize, app.listed, rows, true);
     // too narrow for a list: only the status line
     if grid.columns > NARROWEST {
         draw_list(grid, app);
     }
-    draw_status(grid, app);
+    match &app.typing {
+        None => draw_status(grid, app),
+        Some(prompt) => {
+            if prompt.before.is_some() {
+                draw_status(grid, app);
+            }
+            return draw_prompt(grid, app);
+        }
+    }
+    None
 }
 
 #[cfg(test)]

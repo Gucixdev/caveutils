@@ -1,7 +1,7 @@
 #!/usr/bin/env -S python3 -I
 """uitest - the file manager on a screen: the Rust nnn and the C one, given the same keys in private feet sessions on
-the same made-up tree, have to show the same cells (text, colours, attributes, cursor), leave with the same exit code,
-write the same line for the shell and start the opener on the same files.
+the same made-up tree, have to show the same cells (text, colours, attributes, cursor), keep the same selection file,
+leave with the same exit code, write the same line for the shell, print the same and start the opener on the same files.
 
     nnn/uitest [NAME...]            run all scenarios, or those whose name contains NAME
     nnn/uitest --show BIN NAME      print the screens one program shows (BIN: rs, c or a path)
@@ -32,7 +32,7 @@ _loader.exec_module(base)
 
 # both programs put the terminal into the application mode of the arrows
 KEYS = {"Up": "\x1bOA", "Down": "\x1bOB", "Right": "\x1bOC", "Left": "\x1bOD", "Home": "\x1bOH", "End": "\x1bOF",
-        "PageUp": "\x1b[5~", "PageDown": "\x1b[6~", "Enter": "\r"}
+        "PageUp": "\x1b[5~", "PageDown": "\x1b[6~", "Enter": "\r", "BS": "\x7f", "Esc": "\x1b", "Space": " "}
 
 def key_bytes(name):
     return KEYS[name] if name in KEYS else base.key_bytes(name)
@@ -182,10 +182,56 @@ S = {
     "enter-chain": ("odd", [ALIAS, "TREE/chain"], [["Enter"], ["Left"]]),
     "opener": ("plain", ["$NNN_OPENER=OPENER", ALIAS], [["G"], ["Enter"], ["g"], down(5), ["Right"], ["j"], ["Enter"], ["q"]]),
     "opener-odd": ("odd", ["$NNN_OPENER=OPENER", "TREE/with space"], [["Enter"], ["q"]]),
+    "escape-twice": ("plain", ["$NNN_TMPFILE=LASTD", ALIAS], [["Esc"], ["j"], ["Esc"], ["Esc"]]),
+    "escape-alt": ("plain", ["$NNN_TMPFILE=LASTD", ALIAS], [["Enter"], ["Esc", "Esc"]]),
+
+    "keys-unused": ("plain", [ALIAS], [["BS"], ["j"], ["BS"], ["C-h"], ["j"]]),
+    "filter-bare": ("plain", [], [["/"], ["a"], [":"], ["Esc"], ["/"], ["C-l"], ["/"], [":"], ["a"], ["Esc"], ["Space"], ["a"]]),
+    "filter-bare-hidden": ("plain", ["-H"], [["/"], ["/"], ["a"], ["BS"], ["/"], ["a"], ["Esc"]]),
+    "filter-resize": ("plain", [ALIAS], [["/"], ["a"], ["@70x20"], ["l"], ["BS"], ["@90x10"], ["Esc"], ["@90x24"], ["/"], ["@40x24"]]),
+    "filter-at-once": ("plain", [ALIAS], [["G"], ["/ru\r"], ["/al\x7f\x7f"], ["doc"], ["  "]]),
+    "filter-type": ("plain", [ALIAS], [["/"], ["t"], ["x"], ["t"], ["BS"], ["BS"], ["BS"], ["A"]]),
+    "filter-empty": ("plain", [ALIAS], [["j"], ["/"], ["BS"], ["a"], ["BS"], ["BS"]]),
+    "filter-enter": ("plain", ["$NNN_OPENER=OPENER", ALIAS], [["/"], ["g"], ["a"], ["Enter"], ["j"], ["C-l"], ["q"]]),
+    "filter-move": ("plain", [ALIAS], [["/"], ["a"], ["Down"], ["j"], ["j"], ["G"], ["d"], ["d"], ["C-l"]]),
+    "filter-escape": ("plain", [ALIAS], [["/"], ["a"], ["Esc"], ["j"], ["/"], ["t"], ["Esc"], ["/"], ["C-l"], ["C-l"], ["C-l"]]),
+    "filter-none": ("plain", [ALIAS], [["/"], ["q"], ["q"], ["a"], ["q"], ["BS"]]),
+    "filter-into": ("plain", [ALIAS], [["/"], ["s"], ["r"], ["/"], ["m"], ["Left"], ["Left"]]),
+    "filter-exact": ("plain", [ALIAS], [["/"], ["d"], ["o"], ["c"], ["s"], ["/"]]),
+    "filter-cd": ("plain", [ALIAS], [["j"], ["/"], ["d"], ["o"], ["Enter"], ["/"], ["o"], ["Left"]]),
+    "filter-go": ("plain", [ALIAS], [["/"], ["a"], ["Esc"], ["~"], ["/"], ["a"], ["Left"], ["Right"]]),
+    "filter-hidden": ("plain", [ALIAS], [["/"], ["a"], ["Esc"], ["."], ["/"], ["h"], ["Esc"], ["l"]]),
+    "filter-fuzzy": ("plain", [ALIAS], [["/"], ["/"], ["a"], ["t"], ["BS"], ["BS"], ["g"], ["c"], ["Esc"], ["/"], ["/"], ["t"], ["x"]]),
+    "filter-regex": ("plain", [ALIAS], [["/"], ["/"], ["/"], ["^"], ["["], ["a"], ["b"], ["]"], ["Esc"], ["/"], ["."], ["c"], ["$"]]),
+    "filter-modes": ("plain", [ALIAS], [["/"], ["/"], ["/"], ["/"], ["B"], [":"], ["Esc"], ["/"], [":"], ["B"], ["BS"], [":"], ["b"]]),
+    "filter-case": ("plain", [ALIAS], [["/"], [":"], ["b"], ["Esc"], ["/"], ["b"]]),
+    "filter-lines": ("plain", [ALIAS], [["/"], [">"], ["1"], ["0"], ["Esc"], ["/"], ["<"], ["="], ["2"], ["Esc"], ["/"], ["c"], ["l"], ["o"], ["c"], [":"], ["1"], ["k"]]),
+    "filter-many": ("many", [ALIAS], [down(40), ["/"], ["1"], ["1"], ["BS"], ["BS"], ["i"], ["Down"], ["PageDown"], ["G"], ["C-l"]]),
+    "filter-fuzzy-many": ("many", [ALIAS], [["/"], ["/"], ["i"], ["1"], ["b"], ["Down"], ["G"]]),
+    "filter-odd": ("odd", [ALIAS], [["/"], ["中"], ["BS"], ["i"], ["t"], ["'"], ["Esc"], ["/"], ["e"], ["s"], ["c"]], (90, 24)),
+    "filter-info": ("plain", ["-i"], [["/"], ["a"], ["l"], ["Esc"], ["j"]]),
+    "filter-long": ("many", [ALIAS], [["/", "i", "t", "e", "m", "1"], ["x"] , list("abcdefgh")]),
+    "filter-narrow": ("plain", [ALIAS], [["/"], ["a"], ["Esc"]], (30, 20)),
+
+    "select": ("plain", [ALIAS], [["Space"], ["Space"], ["+"], ["k"], ["Space"], ["G"], ["Space"], ["Space"], ["d"], ["d"]]),
+    "select-all": ("plain", [ALIAS], [["a"], ["a"], ["A"], ["Space"], ["A"], ["a"], ["a"]]),
+    "select-range": ("plain", [ALIAS], [["m"], down(3), ["m"], ["j"], ["m"], ["m"], down(2), ["m"], ["k"] * 4, ["m"]]),
+    "select-range-away": ("plain", [ALIAS], [["j"], ["m"], ["Enter"], ["m"], ["j"], ["Space"], ["m"], ["Space"]]),
+    "select-across": ("plain", [ALIAS], [["Space"], ["Enter"], ["Space"], ["Left"], ["a"], ["A"], ["Enter"], ["a"], ["A"], ["Left"], ["A"]]),
+    "select-reload": ("plain", [ALIAS], [["Space"], ["Space"], ["."], ["l"], ["l"], ["C-l"], ["a"], ["."]]),
+    "select-filtered": ("plain", [ALIAS], [["/"], ["t"], ["Esc"], ["a"], ["C-l"], ["A"], ["/"], ["a"], ["Esc"], ["A"], ["C-l"]]),
+    "select-size": ("plain", [ALIAS], [["S"], ["a"], ["S"], ["j"], ["A"], ["S"]]),
+    "select-empty": ("odd", [], [["Enter"], ["Space"], ["a"], ["A"], ["m"], ["S"]]),
+    "select-many": ("many", [ALIAS], [["a"], down(30), ["Space"], ["A"], ["Enter"], ["a"], ["Left"], ["a"]]),
+    "select-quit": ("plain", [ALIAS], [["Space"], ["q"]]),
+    "select-quit-failing": ("plain", [ALIAS], [["Space"], ["Enter"], ["a"], ["Q"]]),
 }
 
-SHELL_LINE = ("quit", "quit-failing", "quit-cd", "quit-cd-file", "quit-quoted")
-OPENS = ("opener", "opener-odd")
+SHELL_LINE = ("quit", "quit-failing", "quit-cd", "quit-cd-file", "quit-quoted", "escape-twice", "escape-alt")
+OPENS = ("opener", "opener-odd", "filter-enter")
+SELECTS = tuple(n for n in S if n.startswith("select") and n not in ("select-empty",))
+# the screen left after these is compared too: it has what the program printed
+PRINTS = ("select-quit-failing",)
 
 def fill(word, places):
     for mark, value in places.items():
@@ -255,7 +301,7 @@ def run(terminals, binary, name, d, tree, side):
     for step in [None, *steps]:
         if step is not None:
             if os.path.exists(code):
-                states.append(("ended before its keys", None))
+                states.append(("ended before its keys", None, None))
                 break
             for key in step:
                 if key.startswith("@") and len(key) > 1:
@@ -266,12 +312,14 @@ def run(terminals, binary, name, d, tree, side):
                     terminals.feet("send", "-s", side, "--", typed)
                 time.sleep(0.03)
         screen, cursor, ended = settle()
-        if ended:
+        selection = os.path.join(config, "nnn/.selection")
+        selected = open(selection, "rb").read() if os.path.exists(selection) else None
+        if ended and name not in PRINTS:
             # what is left on the screen after the program is not compared
-            states.append(("ended", None))
+            states.append(("ended", None, selected))
             continue
         rows = mask(base.cells(screen, width, height))
-        states.append((rows, None if cursor.endswith("hidden") else cursor))
+        states.append((rows, None if cursor.endswith("hidden") else cursor, selected))
     if os.path.exists(code):
         time.sleep(0.2)
     read = lambda n: open(os.path.join(d, f"{side}.{n}"), "rb").read() if os.path.exists(os.path.join(d, f"{side}.{n}")) else None
@@ -288,6 +336,8 @@ def explain(name, ours, theirs):
     steps = [None, *S[name][2]]
     for i, (a, b) in enumerate(zip(ours[0], theirs[0])):
         at = f"after step {i} {steps[i]!r}" if i else "at the start"
+        if a[2] != b[2]:
+            return f"{at}: selection file ours {a[2]!r}\n        theirs {b[2]!r}"
         if isinstance(a[0], str) or isinstance(b[0], str):
             if a != b:
                 return f"{at}: ours {a[0] if isinstance(a[0], str) else 'still runs'}, theirs {b[0] if isinstance(b[0], str) else 'still runs'}"
@@ -308,6 +358,8 @@ def explain(name, ours, theirs):
     for kind, value, scenarios in (("line for the shell", theirs[1][1], SHELL_LINE), ("opened file", theirs[1][2], OPENS)):
         if name in scenarios and not value:
             return f"result: the C side left no {kind}"
+    if name in SELECTS and not any(state[2] for state in theirs[0]):
+        return "result: the C side never wrote a selection"
     if ours[1] != theirs[1]:
         return f"result: ours code/lastd/opened {ours[1]!r}\n        theirs {theirs[1]!r}"
     return None
@@ -328,7 +380,7 @@ def play(name, programs):
 def stuck(run):
     """Whether a total in a corner never got complete: in C two names of one slot of its line cache, which depends on
     the path of the directory, are counted over and over."""
-    return any(not isinstance(rows, str) and re.search(r"~[0-9.]+[kmb]? loc", base.text(rows)[0]) for rows, _ in run[0])
+    return any(not isinstance(rows, str) and re.search(r"~[0-9.]+[kmb]? loc", base.text(rows)[0]) for rows, *_ in run[0])
 
 def compare(name):
     # a new try has a new temporary directory, and so other slots
@@ -342,9 +394,11 @@ def main():
     if sys.argv[1:2] == ["--show"]:
         binary, name = sys.argv[2], sys.argv[3]
         [(states, result)] = play(name, [("s", {"rs": RS, "c": C}.get(binary, binary))])
-        for i, (rows, cursor) in enumerate(states):
+        for i, (rows, cursor, selected) in enumerate(states):
             print(f"--- {name} state {i} {([None, *S[name][2]])[i] or ''}")
             print(rows if isinstance(rows, str) else "\n".join(base.text(rows)))
+            if selected is not None:
+                print("selection file:", selected)
         print("--- code, lastd, opened:", result)
         return 0
     for binary in (C, RS):

@@ -102,7 +102,7 @@ pub fn read(directory: &Path, shown: Shown) -> io::Result<Vec<Entry>> {
 }
 
 /// Directories first, then by name.
-fn sort(entries: &mut [Entry]) {
+pub fn sort(entries: &mut [Entry]) {
     entries.sort_by(|a, b| b.enterable.cmp(&a.enterable).then_with(|| sys::compare_names(&a.name, &b.name)));
 }
 
@@ -111,31 +111,33 @@ pub fn find(entries: &[Entry], name: &[u8]) -> usize {
     entries.iter().position(|e| e.name_bytes() == name).unwrap_or(0)
 }
 
+/// An entry of which only the name is known, for the tests.
+#[cfg(test)]
+pub fn named(name: &str, enterable: bool) -> Entry {
+    Entry {
+        name: CString::new(name).expect("a name"),
+        mode: 0,
+        size: 0,
+        modified: 0,
+        device: 0,
+        inode: 0,
+        enterable,
+        hard_link: false,
+        orphan: false,
+        missing: false,
+        young: false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn entry(name: &str, enterable: bool) -> Entry {
-        Entry {
-            name: CString::new(name).expect("a name"),
-            mode: 0,
-            size: 0,
-            modified: 0,
-            device: 0,
-            inode: 0,
-            enterable,
-            hard_link: false,
-            orphan: false,
-            missing: false,
-            young: false,
-        }
-    }
-
     #[test]
     fn directories_then_numbers_by_value_then_names() {
-        let mut entries: Vec<Entry> = ["b", "10 ten", "9 nine", "a", "-3 below"].iter().map(|n| entry(n, false)).collect();
-        entries.push(entry("zz", true));
-        entries.push(entry("2020", true));
+        let mut entries: Vec<Entry> = ["b", "10 ten", "9 nine", "a", "-3 below"].iter().map(|n| named(n, false)).collect();
+        entries.push(named("zz", true));
+        entries.push(named("2020", true));
         sort(&mut entries);
         let names: Vec<&str> = entries.iter().map(|e| e.name.to_str().expect("text")).collect();
         assert_eq!(names, ["2020", "zz", "-3 below", "9 nine", "10 ten", "a", "b"]);

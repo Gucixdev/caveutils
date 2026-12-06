@@ -1,5 +1,5 @@
-//! The calls into the C library: the locale, the order of names, numbers at their start, local time, free space and the
-//! text of an error.
+//! The calls into the C library: the locale, the order of names, numbers at their start, case, regular expressions,
+//! local time, free space and the text of an error.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_longlong};
 use std::io;
@@ -23,6 +23,9 @@ struct Tm {
 }
 
 const LC_ALL: c_int = 6;
+const REG_EXTENDED: c_int = 1;
+const REG_ICASE: c_int = 2;
+const REG_NOSUB: c_int = 8;
 
 unsafe extern "C" {
     fn setlocale(category: c_int, locale: *const c_char) -> *const c_char;
@@ -33,6 +36,50 @@ unsafe extern "C" {
     fn time(out: *mut c_long) -> c_long;
     fn statvfs(path: *const c_char, out: *mut [u64; 32]) -> c_int;
     fn strerror(number: c_int) -> *const c_char;
+    fn strcasestr(text: *const c_char, part: *const c_char) -> *const c_char;
+    fn towlower(c: u32) -> u32;
+    fn regcomp(out: *mut [u64; 32], pattern: *const c_char, flags: c_int) -> c_int;
+    fn regexec(pattern: *const [u64; 32], text: *const c_char, matches: usize, out: *mut u8, flags: c_int) -> c_int;
+    fn regfree(pattern: *mut [u64; 32]);
+}
+
+/// Where `part` is in `text` when case does not count.
+pub fn find_any_case(text: &CStr, part: &CStr) -> Option<usize> {
+    // SAFETY: both are C strings; what is returned is null or points into `text`.
+    let found = unsafe { strcasestr(text.as_ptr(), part.as_ptr()) };
+    (!found.is_null()).then(|| found as usize - text.as_ptr() as usize)
+}
+
+pub fn lower(c: char) -> char {
+    // SAFETY: any number may be asked about.
+    char::from_u32(unsafe { towlower(c.into()) }).unwrap_or(c)
+}
+
+/// A compiled extended regular expression of the C library.
+pub struct Pattern(
+    /// Longer than any `regex_t`. Boxed: it is not moved once compiled.
+    Box<[u64; 32]>,
+);
+
+impl Pattern {
+    pub fn new(text: &CStr, exact_case: bool) -> Option<Pattern> {
+        let mut compiled = Box::new([0u64; 32]);
+        let flags = REG_EXTENDED | REG_NOSUB | if exact_case { 0 } else { REG_ICASE };
+        // SAFETY: the room is larger than a regex_t and the text is a C string.
+        (unsafe { regcomp(&mut *compiled, text.as_ptr(), flags) } == 0).then(|| Pattern(compiled))
+    }
+
+    pub fn matches(&self, text: &CStr) -> bool {
+        // SAFETY: the pattern was compiled; no positions are asked for.
+        unsafe { regexec(&*self.0, text.as_ptr(), 0, std::ptr::null_mut(), 0) == 0 }
+    }
+}
+
+impl Drop for Pattern {
+    fn drop(&mut self) {
+        // SAFETY: compiled, and freed this once.
+        unsafe { regfree(&mut *self.0) }
+    }
 }
 
 /// Takes the locale of the environment, for the order of names and the names of months.

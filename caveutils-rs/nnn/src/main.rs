@@ -1,11 +1,14 @@
-//! The nnn fork of caveutils in Rust, ported from `../../nnn`. So far: the list with its columns and moving around.
+//! The nnn fork of caveutils in Rust, ported from `../../nnn`. So far: the list with its columns, moving around, the
+//! filter and the selection.
 
 mod cursor;
 mod entry;
+mod filter;
 mod format;
 mod grid;
 mod keys;
 mod lines;
+mod selection;
 mod sys;
 #[allow(dead_code)]
 #[path = "../../fzf/src/term.rs"]
@@ -19,7 +22,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -27,9 +30,11 @@ use std::time::Duration;
 
 use cursor::Cursor;
 use entry::{Entry, Shown};
+use filter::Filter;
 use grid::Grid;
 use keys::Key;
-use lines::Counter;
+use lines::{Counter, Lines};
+use selection::Selection;
 use view::Colours;
 
 /// Screen rows at the bottom for the key hints.
@@ -47,13 +52,13 @@ const USAGE: &str = "usage: nnn [-HdiRuV] [path]
   -d  detail columns
   -i  what the hovered file is, as `file` says it
   -R  do not go around at the ends of the list
-  -u  accepted for the C version's sake; nothing can be selected yet
+  -u  accepted for the C version's sake; no file operation uses the selection yet
   -V  version
-This is a port in progress: the list and moving around. NNN_OPENER, NNN_TMPFILE, NNN_COLORS, NNN_FCOLORS, NNN_BAR and
-NNN_CAPTION are read as by the C version.";
+This is a port in progress: the list, moving around, the filter and the selection. NNN_OPENER, NNN_TMPFILE, NNN_COLORS, NNN_FCOLORS, NNN_BAR and
+NNN_CAPTION and NNN_SEL are read as by the C version.";
 
 /// Keys of the C version that do nothing here yet.
-const NOT_YET: &str = "/?!*+:;=>]0'123456789 ABEJPRSTXabcefmoprstuvwxz";
+const NOT_YET: &str = "?!*:;=>]0'123456789BEJPRTXbcefoprstuvwxz";
 const NOT_YET_CTRL: &str = "fnopqrtvwxj";
 
 pub struct App {
@@ -61,7 +66,15 @@ pub struct App {
     first_directory: PathBuf,
     last_directory: Option<PathBuf>,
     home: Option<PathBuf>,
+    /// All that was read of the directory; the first `listed` of them are on the list.
     entries: Vec<Entry>,
+    listed: usize,
+    filter: Filter,
+    /// The prompt of the filter, while it is being typed.
+    typing: Option<Prompt>,
+    /// Escape was the last key: another one quits.
+    escaped: bool,
+    selection: Selection,
     cursor: Cursor,
     shown: Shown,
     detail: bool,
@@ -78,6 +91,16 @@ pub struct App {
     described: Option<(PathBuf, i64, u64, String)>,
 }
 
+/// The filter being typed.
+struct Prompt {
+    /// How many entries were listed when it was opened: erasing goes back to these.
+    total: usize,
+    /// Nothing can be made of the text yet.
+    unmatched: bool,
+    /// Until the list is drawn anew it keeps the key hints under the prompt, and the marks of this filter.
+    before: Option<Filter>,
+}
+
 enum Quit {
     /// Leaves the directory for the shell to go to, if it asked.
     Leaving,
@@ -85,6 +108,8 @@ enum Quit {
     ToDirectory,
     Staying,
     Failing,
+    /// With the selection printed.
+    Picked,
 }
 
 impl App {
@@ -117,9 +142,10 @@ impl App {
                 Vec::new()
             }
         };
+        self.listed = self.entries.len();
         if !self.entries.is_empty() {
             let at = if hover.is_empty() { 0 } else { entry::find(&self.entries, hover) };
-            self.cursor.go(at as isize, self.entries.len(), rows, false);
+            self.cursor.go(at as isize, self.listed, rows, false);
         }
     }
 
@@ -130,6 +156,7 @@ impl App {
         }
         self.last_directory = Some(std::mem::replace(&mut self.directory, to));
         self.counter.left_directory();
+        self.filter.clear();
         self.load(hover, rows);
     }
 
@@ -138,8 +165,16 @@ impl App {
         self.load(&hover, rows);
     }
 
+    fn list(&self) -> &[Entry] {
+        &self.entries[..self.listed]
+    }
+
     fn hovered(&self) -> Option<&Entry> {
-        self.entries.get(self.cursor.at)
+        self.list().get(self.cursor.at)
+    }
+
+    fn path_of(&self, entry: &Entry) -> PathBuf {
+        self.directory.join(OsStr::from_bytes(entry.name_bytes()))
     }
 
     fn back(&mut self, rows: isize) {
@@ -151,7 +186,7 @@ impl App {
     /// Into a directory; a file goes to the opener.
     fn open(&mut self, rows: isize) {
         let Some(entry) = self.hovered() else { return };
-        let path = self.directory.join(OsStr::from_bytes(entry.name_bytes()));
+        let path = self.path_of(entry);
         if entry.enterable {
             self.change_directory(path, b"", rows);
             return;
@@ -205,12 +240,237 @@ impl App {
         text
     }
 
+    fn open_prompt(&mut self, before: Filter) {
+        self.typing = Some(Prompt { total: self.listed, unmatched: false, before: Some(before) });
+    }
+
+    /// The list is drawn anew under the prompt.
+    fn redrawn(&mut self) {
+        if let Some(prompt) = &mut self.typing {
+            (prompt.before, prompt.unmatched) = (None, false);
+        }
+    }
+
+    /// Applies the filter to what is listed.
+    fn narrow(&mut self) -> Option<usize> {
+        let (counter, directory) = (&mut self.counter, &self.directory);
+        let kept = filter::apply(&self.filter, &mut self.entries[..self.listed], |entry| match counter.at_once(directory, entry) {
+            Lines::Counted(n) => Some(n),
+            _ => None,
+        });
+        if let Some(kept) = kept {
+            self.listed = kept;
+        }
+        kept
+    }
+
+    /// The filter has become shorter: it is applied to all that was listed when the prompt was opened.
+    fn widen(&mut self) {
+        let Some(prompt) = &mut self.typing else { return };
+        prompt.unmatched = false;
+        let before = std::mem::replace(&mut self.listed, prompt.total);
+        self.cursor.at = 0;
+        match self.narrow() {
+            Some(_) => self.redrawn(),
+            None => self.listed = before,
+        }
+    }
+
+    /// A key while the filter is typed. One that means nothing to the prompt closes it and does what it always does.
+    fn type_key(&mut self, key: Key, screen: usize) -> Option<Quit> {
+        use Key::*;
+        match key {
+            Backspace | Ctrl('h') => {
+                if self.filter.text.pop().is_some() {
+                    self.widen();
+                } else {
+                    // nothing left to erase: the directory is read again and the prompt stays
+                    self.typing = None;
+                    self.reload(self.listed_rows(screen));
+                    self.open_prompt(self.filter.clone());
+                }
+            }
+            Ctrl('l') => {
+                if !self.filter.text.is_empty() {
+                    self.filter.clear();
+                    self.widen();
+                } else if self.filter.restore() {
+                    self.cursor.at = 0;
+                    if self.narrow().is_some() {
+                        self.redrawn();
+                    }
+                } else {
+                    self.typing = None;
+                    return self.press(key, screen);
+                }
+            }
+            Escape => self.typing = None,
+            Char('?') if self.filter.text.is_empty() => {
+                self.typing = None;
+                return self.press(key, screen);
+            }
+            Char(c) => return self.type_character(c, screen),
+            // Alt and a key runs a plugin in the C version
+            Alt(c) if c != '\x1b' => {
+                self.typing = None;
+                return self.press(Char(';'), screen);
+            }
+            Other => {}
+            _ => {
+                self.typing = None;
+                return self.press(key, screen);
+            }
+        }
+        None
+    }
+
+    fn type_character(&mut self, c: char, screen: usize) -> Option<Quit> {
+        if self.filter.text.is_empty() {
+            if c == ':' || c == '/' {
+                if c == ':' {
+                    self.filter.exact_case = !self.filter.exact_case;
+                } else {
+                    self.filter.next_mode();
+                }
+                if let Some(prompt) = &mut self.typing {
+                    prompt.unmatched = false;
+                }
+                return None;
+            }
+            self.cursor.at = 0;
+        } else if self.filter.full() {
+            return None;
+        }
+        // `/` is never part of the filter: after a name it asks to go into the directory of exactly that name
+        if c != '/' {
+            self.filter.text.push(c);
+        }
+        match self.narrow() {
+            None => {
+                if let Some(prompt) = &mut self.typing {
+                    prompt.unmatched = true;
+                }
+            }
+            Some(0) => {
+                self.filter.text.pop();
+                self.widen();
+            }
+            Some(kept) => {
+                let enter = if kept == 1 {
+                    Some(0)
+                } else {
+                    (c == '/').then(|| self.list().iter().position(|e| e.name_bytes() == self.filter.text.as_bytes())).flatten()
+                };
+                let enter = enter.filter(|&at| {
+                    let entry = &self.entries[at];
+                    entry.enterable && fs::read_dir(self.path_of(entry)).is_ok()
+                });
+                if let Some(at) = enter {
+                    self.cursor.at = at;
+                    self.typing = None;
+                    return self.press(Key::Enter, screen);
+                }
+                self.redrawn();
+            }
+        }
+        None
+    }
+
+    fn listed_paths(&self, range: std::ops::Range<usize>) -> Vec<Vec<u8>> {
+        self.list()[range].iter().map(|e| self.path_of(e).into_os_string().into_vec()).collect()
+    }
+
+    /// Picks the hovered entry or lets it go, and moves on.
+    fn select_one(&mut self, rows: isize) {
+        let Some(entry) = self.hovered() else { return };
+        let path = self.path_of(entry).into_os_string().into_vec();
+        self.selection.range = None;
+        if let Err(error) = self.selection.toggle(path) {
+            self.report(&error);
+        }
+        if self.cursor.at + 1 < self.listed {
+            self.cursor.go(self.cursor.at as isize + 1, self.listed, rows, false);
+        }
+    }
+
+    /// Marks where a range starts; marked again, picks all from there to here. Twice on one entry lets everything go.
+    fn select_range(&mut self) {
+        if self.listed == 0 {
+            return;
+        }
+        self.selection.on = true;
+        let started = self.selection.range.take();
+        let inode = match fs::metadata(&self.directory) {
+            Ok(info) => info.ino(),
+            Err(error) => return self.report(&error),
+        };
+        let done = match started {
+            None => {
+                self.selection.range = Some((inode, self.cursor.at));
+                Ok(())
+            }
+            Some((from, _)) if from != inode => {
+                self.message = Some("dir changed, range sel off".into());
+                Ok(())
+            }
+            Some((_, start)) if start == self.cursor.at => self.selection.clear(),
+            Some((_, start)) => {
+                let (first, last) = (start.min(self.cursor.at), start.max(self.cursor.at));
+                // a filter may have made the list shorter since
+                let paths = self.listed_paths(first.min(self.listed)..(last + 1).min(self.listed));
+                self.selection.add(paths.into_iter())
+            }
+        };
+        if let Err(error) = done {
+            self.report(&error);
+        }
+    }
+
+    /// Turns the selection of every listed entry around; `all` picks them all unless all are picked.
+    fn select_listed(&mut self, all: bool) {
+        if self.listed == 0 {
+            return;
+        }
+        self.selection.range = None;
+        let paths = self.listed_paths(0..self.listed);
+        let done = if all && !paths.iter().all(|p| self.selection.contains(p)) {
+            self.selection.add(paths.into_iter())
+        } else {
+            self.selection.invert(&paths)
+        };
+        if let Err(error) = done {
+            self.report(&error);
+        }
+    }
+
+    fn selected_size(&self) -> u64 {
+        let picked = |e: &&Entry| self.selection.contains(self.path_of(e).as_os_str().as_bytes());
+        self.list().iter().filter(picked).map(|e| e.size).sum()
+    }
+
     fn press(&mut self, key: Key, screen: usize) -> Option<Quit> {
         use Key::*;
         self.message = None;
+        if self.typing.is_some() {
+            return self.type_key(key, screen);
+        }
+        let escaped = std::mem::take(&mut self.escaped);
         let rows = self.listed_rows(screen);
-        let n = self.entries.len();
+        let n = self.listed;
         match key {
+            Escape if escaped => return Some(Quit::Leaving),
+            Escape => self.escaped = true,
+            Alt('\x1b') => return Some(Quit::Leaving),
+            Char('/') => {
+                let before = self.filter.clone();
+                self.filter.clear();
+                self.open_prompt(before);
+            }
+            Char(' ' | '+') => self.select_one(rows),
+            Char('m') => self.select_range(),
+            Char('a') => self.select_listed(true),
+            Char('A') => self.select_listed(false),
+            Char('S') => self.message = Some(format::size(self.selected_size())),
             Down | Char('j') => self.cursor.down(n, rows, self.around),
             Up | Char('k') => self.cursor.up(n, rows, self.around),
             PageDown => self.cursor.page(true, false, n, rows),
@@ -233,10 +493,12 @@ impl App {
             Char('`') => self.go_to(Some("/".into()), true, rows),
             Char('.' | 'h') => {
                 self.shown.hidden = !self.shown.hidden;
+                self.filter.clear();
                 self.reload(rows);
             }
             Char('l') => {
                 self.shown.links = !self.shown.links;
+                self.filter.clear();
                 self.reload(rows);
             }
             Char('d') => self.detail = !self.detail,
@@ -247,12 +509,13 @@ impl App {
             }
             Ctrl('l') => {
                 self.described = None;
+                self.filter.clear();
                 self.reload(rows);
             }
             Char('q') | Ctrl('q') => return Some(Quit::Leaving),
             Ctrl('g') => return Some(Quit::ToDirectory),
             Alt('q') => return Some(Quit::Staying),
-            Char('Q') => return Some(Quit::Failing),
+            Char('Q') => return Some(if self.selection.count() > 0 { Quit::Picked } else { Quit::Failing }),
             Char(c) if NOT_YET.contains(c) => self.message = Some(format!("'{c}' is not in the Rust version yet")),
             Ctrl(c) if NOT_YET_CTRL.contains(c) => self.message = Some(format!("ctrl-{c} is not in the Rust version yet")),
             _ => {}
@@ -282,6 +545,12 @@ fn quoted(path: &Path) -> Vec<u8> {
     out
 }
 
+/// `nnn` under the directory of configuration files.
+fn configuration(home: Option<&Path>) -> Option<PathBuf> {
+    let config = std::env::var_os("XDG_CONFIG_HOME").filter(|c| !c.is_empty()).map(PathBuf::from);
+    config.or_else(|| home.map(|h| h.join(".config"))).map(|c| c.join("nnn"))
+}
+
 /// Writes `cd 'directory'` for the shell that ran this to read.
 fn leave_directory(directory: &Path, file: Option<OsString>, home: Option<&Path>) -> io::Result<()> {
     let file = match file {
@@ -290,10 +559,9 @@ fn leave_directory(directory: &Path, file: Option<OsString>, home: Option<&Path>
             _ => file.into(),
         },
         None => {
-            let config = std::env::var_os("XDG_CONFIG_HOME").filter(|c| !c.is_empty()).map(PathBuf::from);
-            let config = config.or_else(|| home.map(|h| h.join(".config"))).ok_or_else(|| io::Error::other("HOME is not set"))?;
-            fs::create_dir_all(config.join("nnn"))?;
-            config.join("nnn/.lastd")
+            let config = configuration(home).ok_or_else(|| io::Error::other("HOME is not set"))?;
+            fs::create_dir_all(&config)?;
+            config.join(".lastd")
         }
     };
     let mut text = b"cd ".to_vec();
@@ -351,7 +619,7 @@ fn options(arguments: impl Iterator<Item = OsString>) -> Result<Option<Options>,
                     b'H' => options.shown.hidden = true,
                     b'i' => options.file_info = true,
                     b'R' => options.around = false,
-                    // the details are on anyway; nothing can be selected yet
+                    // the details are on anyway; no operation asks about the selection yet
                     b'd' | b'u' => {}
                     b'h' => {
                         let _ = writeln!(io::stdout(), "{USAGE}");
@@ -391,13 +659,24 @@ fn run() -> Result<ExitCode, String> {
     // `@` goes back to where a file was asked for from
     let first_directory = if hover.is_empty() { directory.clone() } else { here };
 
+    let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
+    let selection = match std::env::var_os("NNN_SEL").filter(|s| !s.is_empty()) {
+        Some(file) => absolute(Path::new(&file)).ok(),
+        None => configuration(home.as_deref()).map(|c| c.join(".selection")),
+    };
+
     let (mut tty, waker) = term::Tty::open().map_err(|e| format!("cannot open the terminal: {}", sys::error_text(&e)))?;
     let mut app = App {
         first_directory,
         directory,
         last_directory: None,
-        home: std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from),
+        home,
         entries: Vec::new(),
+        listed: 0,
+        filter: Filter::default(),
+        typing: None,
+        escaped: false,
+        selection: Selection::new(selection),
         cursor: Cursor::default(),
         shown,
         detail: true,
@@ -418,16 +697,24 @@ fn run() -> Result<ExitCode, String> {
     app.load(&hover, app.listed_rows(rows));
 
     let mut on_screen: Option<Grid> = None;
+    // where the cursor of the terminal is shown, while something is typed
+    let mut caret = None;
     let mut input = Vec::new();
     let quit = 'run: loop {
         app.counter.take();
         let mut grid = Grid::new(rows, columns);
-        view::draw(&mut grid, &mut app);
-        let changes = grid.changes(on_screen.as_ref());
-        if !changes.is_empty() {
+        let at = view::draw(&mut grid, &mut app);
+        let mut changes = grid.changes(on_screen.as_ref());
+        if !changes.is_empty() || at != caret {
+            match at {
+                Some((row, column)) => changes += &format!("\x1b[{};{}H\x1b[?25h", row + 1, column + 1),
+                None if caret.is_some() => changes += "\x1b[?25l",
+                None => {}
+            }
             tty.send(changes.as_bytes()).map_err(lost)?;
         }
         on_screen = Some(grid);
+        caret = at;
 
         let unfinished = !input.is_empty();
         let before = input.len();
@@ -438,6 +725,7 @@ fn run() -> Result<ExitCode, String> {
         if term::resized() {
             (rows, columns) = tty.size();
             on_screen = None;
+            app.redrawn();
         }
         let all = unfinished && input.len() == before;
         while let Some((key, taken)) = keys::next(&input, all) {
@@ -448,11 +736,20 @@ fn run() -> Result<ExitCode, String> {
         }
     };
     tty.restore();
+    if matches!(quit, Some(Quit::Picked)) {
+        // the selection is the answer: it goes to the output, and its file stays
+        let mut out = io::stdout();
+        let mut text = app.selection.joined(b'\n');
+        text.push(b'\n');
+        out.write_all(&text).and_then(|()| out.flush()).map_err(|e| format!("cannot write the selection: {}", sys::error_text(&e)))?;
+    } else {
+        app.selection.drop_file();
+    }
 
     let file = std::env::var_os("NNN_TMPFILE").filter(|f| !f.is_empty());
     let write = match quit {
         Some(Quit::ToDirectory) => true,
-        Some(Quit::Leaving | Quit::Failing) => file.is_some(),
+        Some(Quit::Leaving | Quit::Failing | Quit::Picked) => file.is_some(),
         Some(Quit::Staying) | None => false,
     };
     if write {

@@ -15,6 +15,8 @@ pub enum Key {
     Home,
     End,
     Enter,
+    /// The key that erases, or Delete.
+    Backspace,
     Escape,
     /// A sequence that means nothing here.
     Other,
@@ -43,16 +45,23 @@ pub fn next(input: &[u8], all: bool) -> Option<(Key, usize)> {
                     (b"", b'F') | (b"4" | b"8", b'~') => Key::End,
                     (b"5", b'~') => Key::PageUp,
                     (b"6", b'~') => Key::PageDown,
+                    (b"3", b'~') => Key::Backspace,
                     (b"", b'M') => Key::Enter,
                     _ => Key::Other,
                 };
                 (key, end + 3)
             }
-            Some(0x1b) => (Key::Escape, 1),
+            // two Escapes at once are `Alt` and Escape, unless the second begins a sequence
+            Some(0x1b) => match input.get(2) {
+                None => return unfinished(Key::Alt('\x1b')),
+                Some(b'[' | b'O') => (Key::Escape, 1),
+                Some(_) => (Key::Alt('\x1b'), 2),
+            },
             Some(&c) => (if c.is_ascii() { Key::Alt(c as char) } else { Key::Other }, 2),
         },
         1..=26 => (Key::Ctrl((b'a' + first - 1) as char), 1),
         0x20..0x7F => (Key::Char(first as char), 1),
+        0x7F => (Key::Backspace, 1),
         0xC0.. => {
             let length = first.leading_ones() as usize;
             if input.len() < length {
@@ -85,7 +94,9 @@ mod tests {
         use Key::*;
         assert_eq!(all(b"j\x1b[B\x1bOA\x1b[5~\x1b[6~\x1b[H\x1b[4~"), [Char('j'), Down, Up, PageUp, PageDown, Home, End]);
         assert_eq!(all("\r\x01\x1bq\x1bOMż".as_bytes()), [Enter, Ctrl('a'), Alt('q'), Enter, Char('ż')]);
-        assert_eq!(all(b"\x1b[1;5Bk\x1b\x1b"), [Other, Char('k'), Escape, Escape]);
+        assert_eq!(all(b"\x1b[1;5Bk\x1b\x1b"), [Other, Char('k'), Alt('\x1b')]);
+        assert_eq!(all(b"\x1b\x1b[A\x1b\x1bk"), [Escape, Up, Alt('\x1b'), Char('k')]);
+        assert_eq!(all(b"\x7f\x1b[3~"), [Backspace, Backspace]);
         assert_eq!(all(b"\x1b["), [Alt('[')]);
     }
 
