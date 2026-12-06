@@ -9271,7 +9271,7 @@ static void preview_pane(const char *path)
 
 	/* Auto-detect .npreview plugin */
 	if (!previewer) {
-		previewer = malloc(xstrlen(plgpath) + xstrlen(utils[UTIL_NPREVIEW]) + 1);
+		previewer = malloc(xstrlen(plgpath) + xstrlen(utils[UTIL_NPREVIEW]) + 2); /* '/' and the NUL */
 		if (previewer) {
 			mkpath(plgpath, utils[UTIL_NPREVIEW], previewer);
 			if (access(previewer, X_OK)) {
