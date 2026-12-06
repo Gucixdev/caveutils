@@ -18,13 +18,15 @@ pub struct ListArea {
     y: usize,
     pub rows: usize,
     bottom_up: bool,
+    /// The row of the window the list was drawn in, among those of the finder.
+    at: usize,
 }
 
 impl ListArea {
     /// The place in the results that is shown at a row; `lines` are the rows of the items shown, from the top place, when
     /// they are more than one each.
     pub fn place(&self, row: usize, top: usize, lines: &[usize]) -> Option<usize> {
-        let n = row.checked_sub(self.y).filter(|&n| n < self.rows)?;
+        let n = row.checked_sub(self.at + self.y).filter(|&n| n < self.rows)?;
         let from_base = if self.bottom_up { self.rows - 1 - n } else { n };
         if lines.is_empty() {
             return Some(top + from_base);
@@ -44,13 +46,15 @@ impl ListArea {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Part {
     Footer,
     FooterRule,
     List,
+    HeaderRule,
     HeaderLines,
     Header,
+    InputRule,
     Info,
     Input,
 }
@@ -66,13 +70,38 @@ fn lines_of(text: &Option<Vec<u8>>) -> Vec<&[u8]> {
 fn wanted(o: &Opts, part: Part) -> usize {
     match part {
         Part::Footer => lines_of(&o.footer).len(),
-        Part::FooterRule => usize::from(o.footer.is_some() && o.footer_rule),
+        Part::FooterRule => usize::from(o.footer.is_some() && o.footer_border == window::Shape::Line),
+        Part::InputRule => usize::from(!o.no_input && o.input_border == window::Shape::Line),
+        Part::HeaderRule => usize::from(has_header(o) && o.header_border == window::Shape::Line),
         Part::List => 0,
         Part::HeaderLines | Part::Header if o.header_hidden => 0,
         Part::HeaderLines => o.header_lines,
         Part::Header => lines_of(&o.header).len(),
-        Part::Info => usize::from(!o.no_input && o.info != Info::Inline),
+        Part::Info => usize::from(!o.no_input && (matches!(o.info, Info::Default | Info::Right) || (o.info != Info::Inline && separator_shown(o)))),
         Part::Input => usize::from(!o.no_input),
+    }
+}
+
+/// Whether there is a header, of lines given or of the lines of the list.
+fn has_header(o: &Opts) -> bool {
+    !o.header_hidden && (o.header_lines > 0 || o.header.is_some())
+}
+
+/// Whether the input is set off from the list by a border line already, so that the info line has no rule of its own:
+/// the border of the input towards the list, or one of the header towards the input.
+fn separated(o: &Opts) -> bool {
+    let above = o.layout == Layout::Reverse;
+    let sides = window::sides_of(o.input_border);
+    let input = o.input_border == window::Shape::Line || if above { sides.bottom } else { sides.top };
+    let sides = window::sides_of(o.header_border);
+    input || (has_header(o) && !o.header_first && if above { sides.top } else { sides.bottom })
+}
+
+/// Whether the rule between the info and the list is drawn, unless it is told to be.
+pub fn separator_shown(o: &Opts) -> bool {
+    match o.separator.as_deref() {
+        Some(text) => !text.is_empty(),
+        None => !separated(o),
     }
 }
 
@@ -81,26 +110,102 @@ fn order(o: &Opts) -> Vec<Part> {
     use Part::*;
     let first = o.header_first;
     let mut parts = match o.layout {
-        Layout::Default => vec![Footer, FooterRule, List, HeaderLines, Header, Info, Input],
-        Layout::Reverse => vec![Input, Info, Header, HeaderLines, List, FooterRule, Footer],
-        Layout::ReverseList => vec![Footer, FooterRule, HeaderLines, List, Header, Info, Input],
+        Layout::Default => vec![Footer, FooterRule, List, HeaderRule, HeaderLines, Header, InputRule, Info, Input],
+        Layout::Reverse => vec![Input, Info, InputRule, Header, HeaderLines, HeaderRule, List, FooterRule, Footer],
+        Layout::ReverseList => vec![Footer, FooterRule, HeaderLines, List, HeaderRule, Header, InputRule, Info, Input],
     };
     if first {
-        parts.retain(|p| !matches!(p, Header));
+        parts.retain(|p| !matches!(p, Header | HeaderRule));
         if o.layout == Layout::Reverse {
-            parts.insert(0, Header);
+            parts.splice(0..0, [Header, HeaderRule]);
         } else {
-            parts.push(Header);
+            parts.extend([HeaderRule, Header]);
         }
     }
     parts
+}
+
+/// A group of parts that share a border, from the top of the screen down.
+struct Unit {
+    /// Which section: the list, the input, the header, the footer.
+    key: usize,
+    shape: window::Shape,
+    parts: Vec<Part>,
+}
+
+fn key_of(part: Part) -> usize {
+    match part {
+        Part::List => 0,
+        Part::Info | Part::Input | Part::InputRule => 1,
+        Part::Header | Part::HeaderLines | Part::HeaderRule => 2,
+        Part::Footer | Part::FooterRule => 3,
+    }
+}
+
+fn visible(shape: window::Shape) -> bool {
+    let s = window::sides_of(shape);
+    s.top || s.bottom || s.left || s.right
+}
+
+/// What surrounds the sections: those with a border of their own stand in it; the others are drawn inside the border of
+/// the list when nothing else has one, and next to it when something has.
+fn units(o: &Opts) -> Vec<Unit> {
+    let shapes = [o.list_border, o.input_border, o.header_border, o.footer_border];
+    let mut units: Vec<Unit> = Vec::new();
+    for part in order(o) {
+        if wanted(o, part) == 0 && part != Part::List {
+            continue;
+        }
+        let key = key_of(part);
+        match units.last_mut() {
+            Some(u) if u.key == key => u.parts.push(part),
+            _ => units.push(Unit { key, shape: shapes[key], parts: vec![part] }),
+        }
+    }
+    let list = units.iter().find(|u| u.key == 0).map_or(window::Shape::None, |u| u.shape);
+    if visible(list) && units.iter().all(|u| matches!(u.key, 0 | 3) || u.shape == window::Shape::None) {
+        let at = units.iter().position(|u| u.key != 3).unwrap_or(0);
+        let mut core = Unit { key: 0, shape: list, parts: Vec::new() };
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        for (i, u) in units.into_iter().enumerate() {
+            if u.key != 3 {
+                core.parts.extend(u.parts);
+            } else if i < at {
+                before.push(u);
+            } else {
+                after.push(u);
+            }
+        }
+        before.push(core);
+        before.extend(after);
+        return before;
+    }
+    units
+}
+
+/// The rows a border takes, top and bottom.
+fn border_rows(shape: window::Shape) -> usize {
+    let s = window::sides_of(shape);
+    usize::from(s.top) + usize::from(s.bottom)
+}
+
+/// The room inside a border: a blank column on each side of a vertical line, the last of them kept for the scrollbar.
+fn inside(shape: window::Shape, rect: Rect) -> Rect {
+    let s = window::sides_of(shape);
+    let left = if s.left { 2 } else { 0 };
+    Rect {
+        x: rect.x + left,
+        y: rect.y + usize::from(s.top),
+        width: rect.width.saturating_sub(left + usize::from(s.right)),
+        height: rect.height.saturating_sub(border_rows(shape)),
+    }
 }
 
 /// The rows `--height` takes on a terminal of so many rows.
 pub fn height(ui: &Ui, terminal: usize) -> usize {
     let o = &ui.opts;
     let Some(h) = o.height else { return terminal };
-    let others: usize = order(o).into_iter().map(|p| wanted(o, p)).sum::<usize>() + if o.border == window::Shape::Line { 0 } else { frame::rows(o, terminal) };
+    let others: usize = units(o).iter().map(|u| border_rows(u.shape) + u.parts.iter().map(|&p| wanted(o, p)).sum::<usize>()).sum::<usize>() + if o.border == window::Shape::Line { 0 } else { frame::rows(o, terminal) };
     let share = |v: usize| if h.percent { terminal * v / 100 } else { v };
     let mut rows = if h.short_of { terminal.saturating_sub(share(h.value)) } else { share(h.value) };
     if h.percent {
@@ -295,6 +400,8 @@ struct Look<'t> {
     pointer_width: usize,
     /// The columns kept free right of the prompt.
     bar: usize,
+    /// No rule on the info line.
+    bare: bool,
 }
 
 impl Look<'_> {
@@ -306,6 +413,11 @@ impl Look<'_> {
 
     fn rule(&self, ui_separator: Option<&str>, unicode: bool) -> String {
         ui_separator.map_or_else(|| if unicode { "─".into() } else { "-".into() }, str::to_string)
+    }
+
+    /// The rule on the info line.
+    fn separator(&self, given: Option<&str>, unicode: bool) -> String {
+        if self.bare { String::new() } else { self.rule(given, unicode) }
     }
 }
 
@@ -330,6 +442,7 @@ pub fn draw(ui: &mut Ui) -> Option<(usize, usize)> {
     let bar = !opts.list_scrollbar().is_empty() || placed.is_some_and(|p| p.window.position == Position::Right);
     let look = Look {
         bar: usize::from(bar),
+        bare: !separator_shown(&opts),
         theme: &theme,
         plain: normal,
         indent: pointer_width + text_width(&marker),
@@ -359,65 +472,164 @@ pub fn draw(ui: &mut Ui) -> Option<(usize, usize)> {
     let (w, h) = (ui.screen.width, ui.screen.height);
 
     // share out the rows; when they are too few the headers give way first
-    let parts = order(&opts);
-    let mut sizes: Vec<usize> = parts.iter().map(|&p| wanted(&opts, p)).collect();
-    let mut excess = sizes.iter().sum::<usize>().saturating_sub(h);
-    // then the counts, so that the prompt stays
-    for headers in [true, false] {
-        for (part, size) in parts.iter().zip(&mut sizes) {
-            if if headers { matches!(part, Part::Header | Part::HeaderLines) } else { matches!(part, Part::Info) } {
-                let cut = excess.min(*size);
-                *size -= cut;
-                excess -= cut;
+    let units = units(&opts);
+    let mut sizes: Vec<Vec<usize>> = units.iter().map(|u| u.parts.iter().map(|&p| wanted(&opts, p)).collect()).collect();
+    let borders: usize = units.iter().map(|u| border_rows(u.shape)).sum();
+    // with borders the sections are given their rows one after the other, the input first and the list what is left, and
+    // one that gets less than it wants is cut short; without, the headers and the counts give way
+    let bordered = units.iter().any(|u| visible(u.shape));
+    let mut given = vec![0; units.len()];
+    let rest = if bordered {
+        let priority = |u: &Unit| match (u.parts.contains(&Part::List), u.parts.len()) {
+            (true, 1) => 4,
+            (true, _) => 0,
+            _ => u.key,
+        };
+        let mut by: Vec<usize> = (0..units.len()).collect();
+        by.sort_by_key(|&i| priority(&units[i]));
+        let mut avail = h;
+        for &i in &by {
+            if priority(&units[i]) != 4 {
+                let natural = border_rows(units[i].shape) + sizes[i].iter().sum::<usize>();
+                given[i] = natural.min(avail);
+                avail -= given[i];
             }
         }
-    }
-    let rest = h.saturating_sub(sizes.iter().sum());
+        // the list: alone in its border it needs room for a row, in the border of the others it gets what is left
+        let mut list_rows = avail;
+        if let Some(i) = units.iter().position(|u| u.parts.contains(&Part::List)) {
+            if priority(&units[i]) == 4 && avail <= border_rows(units[i].shape) {
+                list_rows = 0;
+            } else {
+                given[i] += avail;
+            }
+            list_rows = list_rows.min(given[i].saturating_sub(border_rows(units[i].shape)));
+        }
+        // what a section gets short of is taken from its parts: the headers, the counts, the footer, the rules
+        for (i, unit) in units.iter().enumerate() {
+            let room = given[i].saturating_sub(border_rows(unit.shape));
+            let mut excess = (sizes[i].iter().sum::<usize>() + if unit.parts.contains(&Part::List) { list_rows } else { 0 }).saturating_sub(room);
+            if unit.parts.contains(&Part::List) && unit.parts.len() > 1 {
+                // the list gives way last, the others first
+                list_rows = list_rows.min(room.saturating_sub(sizes[i].iter().sum::<usize>().min(room)));
+                excess = sizes[i].iter().sum::<usize>().saturating_sub(room);
+            }
+            for kinds in [&[Part::Header, Part::HeaderLines][..], &[Part::Info], &[Part::Footer], &[Part::HeaderRule, Part::InputRule, Part::FooterRule]] {
+                for (part, size) in unit.parts.iter().zip(&mut sizes[i]) {
+                    if kinds.contains(part) {
+                        let cut = excess.min(*size);
+                        *size -= cut;
+                        excess -= cut;
+                    }
+                }
+            }
+        }
+        list_rows
+    } else {
+        let mut excess = (sizes.iter().flatten().sum::<usize>() + borders).saturating_sub(h);
+        // then the counts, so that the prompt stays
+        for headers in [true, false] {
+            for (unit, sized) in units.iter().zip(&mut sizes) {
+                for (part, size) in unit.parts.iter().zip(sized) {
+                    if if headers { matches!(part, Part::Header | Part::HeaderLines) } else { matches!(part, Part::Info) } {
+                        let cut = excess.min(*size);
+                        *size -= cut;
+                        excess -= cut;
+                    }
+                }
+            }
+        }
+        h.saturating_sub(sizes.iter().flatten().sum::<usize>() + borders)
+    };
 
     let pattern = Pattern::new(&opts, &ui.matches.query);
     let mut cursor = None;
     let mut y = 0;
     ui.prompt_row = None;
-    for (part, size) in parts.into_iter().zip(sizes) {
-        let size = if matches!(part, Part::List) { rest } else { size };
-        let size = size.min(h - y.min(h));
-        if size == 0 {
-            if matches!(part, Part::List) {
-                ui.list = ListArea::default();
-            }
+    ui.prompt_x = 0;
+    ui.list = ListArea::default();
+    let whole = Rect { x: 0, y: 0, width: w, height: h };
+    // a border of a section is drawn inside the border of the finder, not in the column of its scrollbar
+    let narrow = Rect { width: w - (area.x + area.width).saturating_sub(boxed.inner.x + boxed.inner.width).min(w), ..whole };
+    // where the list stands: what stands beside its border takes the same room
+    let list_unit = units.iter().find(|u| u.key == 0).map_or(window::Shape::None, |u| u.shape);
+    let list_room = if visible(list_unit) { inside(list_unit, narrow) } else { whole };
+    let at = |r: Rect| Rect { x: area.x + r.x, y: area.y + r.y, ..r };
+    for (n, (unit, sized)) in units.iter().zip(&sizes).enumerate() {
+        let content: usize = sized.iter().sum::<usize>() + if unit.parts.contains(&Part::List) { rest } else { 0 };
+        let rows = if bordered { given[n] } else { content + border_rows(unit.shape) }.min(h - y.min(h));
+        if rows == 0 {
             continue;
         }
-        match part {
-            Part::List => list(ui, &look, &pattern, y, size),
-            Part::Input => (cursor, ui.prompt_row) = (input(ui, &look, y), Some(y)),
-            Part::Info => info(ui, &look, y),
-            Part::Header => {
-                for (n, text) in lines_of(&opts.header).into_iter().take(size).enumerate() {
-                    let (text, spans) = ansi::extract(text);
-                    heading(ui, &look, y + n, look.of(Slot::Header), &text, &spans);
-                }
-            }
-            Part::HeaderLines => {
-                let upwards = opts.layout == Layout::Default;
-                let mut shown = Vec::new();
-                for n in 0..size.min(ui.headers.len()) {
-                    let spans = pattern.display(&ui.headers[n], &mut shown);
-                    let row = if upwards { y + size - 1 - n } else { y + n };
-                    heading(ui, &look, row, look.of(Slot::Header), &shown, &spans);
-                }
-            }
-            Part::Footer => {
-                for (n, text) in lines_of(&opts.footer).into_iter().take(size).enumerate() {
-                    let (text, spans) = ansi::extract(text);
-                    heading(ui, &look, y + n, look.of(Slot::Footer), &text, &spans);
-                }
-            }
-            Part::FooterRule => {
-                let rule = look.rule(None, unicode);
-                repeat(&mut ui.screen, 0, w, y, &rule, look.of(Slot::Border));
+        let outer = Rect { x: 0, y, width: if visible(unit.shape) { narrow.width } else { w }, height: rows };
+        let sides = window::sides_of(unit.shape);
+        if visible(unit.shape) {
+            let slot = [Slot::ListBorder, Slot::InputBorder, Slot::HeaderBorder, Slot::FooterBorder][unit.key];
+            frame::draw_border(&mut ui.screen, outer, sides, window::glyphs(unit.shape, unicode), look.of(slot));
+            let (text, pos) = &opts.labels[unit.key];
+            if (pos.bottom && sides.bottom) || (!pos.bottom && sides.top) {
+                let slot = [Slot::ListLabel, Slot::InputLabel, Slot::HeaderLabel, Slot::FooterLabel][unit.key];
+                frame::draw_label(&mut ui.screen, outer, text, *pos, &look.ellipsis, look.of(slot));
             }
         }
-        y += size;
+        let room = if unit.shape == window::Shape::None || unit.shape == window::Shape::Line {
+            Rect { x: list_room.x, width: list_room.width, ..outer }
+        } else {
+            inside(unit.shape, outer)
+        };
+        let mut local = 0;
+        for (&part, &size) in unit.parts.iter().zip(sized) {
+            let size = if part == Part::List { rest.min(room.height) } else { size };
+            let size = size.min(room.height - local.min(room.height));
+            if size == 0 {
+                continue;
+            }
+            // the rules go all across
+            let place = if matches!(part, Part::FooterRule | Part::InputRule | Part::HeaderRule) { Rect { x: 0, width: w, ..room } } else { room };
+            ui.screen.view(at(place));
+            let shift = (list_room.x + look.indent).saturating_sub(place.x);
+            match part {
+                Part::List => {
+                    list(ui, &look, &pattern, local, size);
+                    ui.list.at = room.y;
+                }
+                Part::Input => {
+                    if let Some((cx, cy)) = input(ui, &look, local) {
+                        cursor = Some((cx + place.x, cy + room.y));
+                    }
+                    (ui.prompt_row, ui.prompt_x) = (Some(room.y + local), place.x);
+                }
+                Part::Info => info(ui, &look, local),
+                Part::Header => {
+                    for (n, text) in lines_of(&opts.header).into_iter().take(size).enumerate() {
+                        let (text, spans) = ansi::extract(text);
+                        heading(ui, &look, local + n, look.of(Slot::Header), &text, &spans, shift);
+                    }
+                }
+                Part::HeaderLines => {
+                    let upwards = opts.layout == Layout::Default;
+                    let mut shown = Vec::new();
+                    for n in 0..size.min(ui.headers.len()) {
+                        let spans = pattern.display(&ui.headers[n], &mut shown);
+                        let row = if upwards { local + size - 1 - n } else { local + n };
+                        heading(ui, &look, row, look.of(Slot::Header), &shown, &spans, shift);
+                    }
+                }
+                Part::Footer => {
+                    for (n, text) in lines_of(&opts.footer).into_iter().take(size).enumerate() {
+                        let (text, spans) = ansi::extract(text);
+                        heading(ui, &look, local + n, look.of(Slot::Footer), &text, &spans, shift);
+                    }
+                }
+                Part::FooterRule | Part::InputRule | Part::HeaderRule => {
+                    let rule = look.rule(None, unicode);
+                    repeat(&mut ui.screen, 0, place.width, local, &rule, look.of(Slot::Border));
+                }
+            }
+            local += size;
+        }
+        ui.screen.view(area);
+        y += rows;
     }
     ui.screen.whole();
     if let (Some(placed), Some(preview)) = (&placed, &ui.preview) {
@@ -428,12 +640,12 @@ pub fn draw(ui: &mut Ui) -> Option<(usize, usize)> {
 }
 
 /// A line of a header or the footer, indented like the lines of the list.
-fn heading(ui: &mut Ui, look: &Look, y: usize, style: Style, text: &[u8], spans: &[Span]) {
+fn heading(ui: &mut Ui, look: &Look, y: usize, style: Style, text: &[u8], spans: &[Span], indent: usize) {
     let mut cells = Vec::new();
     let (total, _) = glyphs(text, spans, &[], style, style, ui.opts.tabstop, usize::MAX, &mut cells);
-    let room = ui.screen.width.saturating_sub(look.indent + usize::from(!ui.opts.list_scrollbar().is_empty()));
+    let room = ui.screen.width.saturating_sub(indent + usize::from(!ui.opts.list_scrollbar().is_empty()));
     let cut = Cut { ellipsis: &look.ellipsis, want: 0, keep_right: false, margin: 0, style };
-    line(&mut ui.screen, look.indent, y, room, &cells, total, &cut);
+    line(&mut ui.screen, indent, y, room, &cells, total, &cut);
 }
 
 /// The first line to show, so that the pointer is in view with `--scroll-off` lines beyond it. As fzf does it: first
@@ -500,7 +712,7 @@ fn item_styles(selected: bool, look: &Look, current: bool) -> (Style, Style) {
 
 fn list(ui: &mut Ui, look: &Look, pattern: &Pattern, y: usize, rows: usize) {
     let opts = ui.opts.clone();
-    ui.list = ListArea { y, rows, bottom_up: opts.layout == Layout::Default };
+    ui.list = ListArea { y, rows, bottom_up: opts.layout == Layout::Default, at: 0 };
     let found = ui.matches.len();
     if ui.spans() {
         return wrapped_list(ui, look, pattern, rows);
@@ -832,7 +1044,7 @@ fn spinner(ui: &Ui) -> &'static str {
 /// The line of its own that the counts, or only the separator, are on.
 fn info(ui: &mut Ui, look: &Look, y: usize) {
     let w = ui.screen.width;
-    let rule = look.rule(ui.opts.separator.as_deref(), ui.opts.unicode);
+    let rule = look.separator(ui.opts.separator.as_deref(), ui.opts.unicode);
     let separator = look.of(Slot::Separator);
     let style = look.of(Slot::Info);
     let text = counts(ui);
@@ -908,7 +1120,7 @@ fn input(ui: &mut Ui, look: &Look, y: usize) -> Option<(usize, usize)> {
         }
         ix += ui.screen.text(ix, y, &fitted(text, w.saturating_sub(ix + 1)), look.of(Slot::Info), w.saturating_sub(ix + 1));
         if inline {
-            let rule = look.rule(opts.separator.as_deref(), opts.unicode);
+            let rule = look.separator(opts.separator.as_deref(), opts.unicode);
             repeat(&mut ui.screen, ix + 1, w.saturating_sub(1), y, &rule, look.of(Slot::Separator));
         }
     }

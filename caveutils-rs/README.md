@@ -4,7 +4,7 @@ Programs of caveutils rewritten in Rust, one crate a program. No dependencies ou
 
 | crate | state |
 |---|---|
-| [fzf](fzf) | the search engine, filter mode (`-f`) and the interface with key bindings and the preview window; no frames around the list yet |
+| [fzf](fzf) | the search engine, filter mode (`-f`) and the interface with key bindings, the preview window and frames around every section |
 | [nnn](nnn) | the basics ported: list, filter, selection, trash/copy/move/rename, editor, shell, commands, open with, hidden/links/details, preview; the rest of the C version is left out by choice |
 
 ## fzf
@@ -20,17 +20,18 @@ fzf/latency                    # the interface: time to the first picture and fr
 lean4/run                      # proofs about the search, and the program held to their model (lean4/README.md)
 ```
 
-It does not replace the installed `fzf` yet. The interface does what the original does in the 486 scenarios of
+It does not replace the installed `fzf` yet. The interface does what the original does in the 602 scenarios of
 `fzf/uitest`: the three layouts, `--multi`, headers and footer, `--info`, colour schemes and `--color`, `--height`,
 `--wrap` and `--wrap=word` (`--wrap-sign`, `toggle-wrap`, paging by lines), lines with newlines (`--read0`,
-`--no-multi-line`, `--marker-multi-line`, `toggle-multi-line`), `--raw` (`toggle-raw`, `--gutter-raw`, `up-match`), `--border` (every shape, `--border-label` and its position, `line` under `--height`), `--margin`, `--padding`,
+`--no-multi-line`, `--marker-multi-line`, `toggle-multi-line`), `--raw` (`toggle-raw`, `--gutter-raw`, `up-match`), `--border` (every shape, `--border-label` and its position, `line` under `--height`), `--list-border`, `--input-border`,
+`--header-border`, `--footer-border` with their labels, `--style=default|minimal|full`, `--margin`, `--padding`,
 `--bash`, `--zsh` and `--fish` (they print the scripts of the original; the options those scripts use are not all
 ported yet), `--expect`, `--select-1`, `--exit-0`, `--accept-nth`, line editing, the mouse, `--preview` with
 `--preview-window`
 (places, sizes, borders, wrapping, scrolling by shift-up/down and the wheel, the placeholders and `FZF_*` variables),
 and `--bind` with its events, `reload`, `execute`, `become`, the `transform` actions, `--disabled` and `--no-input`.
 
-Options that need what is not ported (`--preview-label`, the borders and labels of the list, input, header and footer,
+Options that need what is not ported (`--preview-label`, `--header-lines-border`, `--gap`,
 `--track`, `--history`, `--listen`) are refused by name, and so are bindings that need it: the labels,
 `change-nth`, `change-with-nth`, `change-header-lines`, the info command, tracking, jumping,
 history, the `bg-` transforms, `sigstop` and the events `every`, `click-header` and `click-footer`. Image protocols in

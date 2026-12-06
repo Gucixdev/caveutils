@@ -134,7 +134,15 @@ pub struct Opts {
     pub header_lines: usize,
     pub header_first: bool,
     pub footer: Option<Vec<u8>>,
-    pub footer_rule: bool,
+    /// The borders of the sections. The footer's is a line until told otherwise.
+    pub list_border: Shape,
+    pub input_border: Shape,
+    pub header_border: Shape,
+    pub footer_border: Shape,
+    /// The labels on those borders, with their places.
+    pub labels: [(String, LabelPos); 4],
+    /// What `--X-border` alone gives: rounded, or what `--style=full:SHAPE` set.
+    pub default_border: Shape,
     /// `--margin` and `--padding`: top, right, bottom, left.
     pub margin: [Size; 4],
     pub padding: [Size; 4],
@@ -196,7 +204,7 @@ Search:    -x -e -i +i --smart-case --literal --scheme --algo -n/--nth --with-nt
            --tiebreak
 Interface: -q/--query -1/--select-1 -0/--exit-0 --sync -m/--multi[=N] --cycle --no-mouse --expect --layout --reverse
            --height --min-height --info --inline-info --prompt --pointer --marker --marker-multi-line --gutter --gutter-raw --ellipsis --ghost
-           --separator --scrollbar --header --header-lines --header-first --footer --footer-border=line|none --no-input
+           --separator --scrollbar --header --header-lines --header-first --footer --list-border --input-border --header-border --footer-border[=SHAPE] --list-label --input-label --header-label --footer-label (-pos) --style=default|minimal|full[:SHAPE] --no-input
            --color --no-color --highlight-line --no-bold --no-unicode --tabstop --keep-right --no-hscroll --hscroll-off
            --scroll-off --disabled
 Keys:      --bind --toggle-sort
@@ -205,7 +213,7 @@ Other:     -f/--filter --print-query --accept-nth --read0 --print0 --ansi
 Not in fzf: --typos: a word of 5 characters or more written without ' ^ $ ! is also found with a mistake in it
            (a character wrong, missing, added, or two swapped), of 9 or more with two
 
-Not ported yet: --preview-label --border and the other frames, --margin --padding --wrap --track --history --listen";
+Not ported yet: --preview-label --header-lines-border --gap --track --history --listen";
 
 #[derive(Clone, Copy)]
 enum Arg {
@@ -232,7 +240,10 @@ const INTERFACE: &[(&str, char, Arg)] = &[
     ("hscroll-off", '\0', Arg::One), ("filepath-word", '\0', Arg::None), ("layout", '\0', Arg::One), ("reverse", '\0', Arg::None),
     ("height", '\0', Arg::One), ("min-height", '\0', Arg::One), ("border", '\0', Arg::Maybe), ("border-label", '\0', Arg::One),
     ("border-label-pos", '\0', Arg::One), ("list-border", '\0', Arg::Maybe), ("input-border", '\0', Arg::Maybe),
-    ("header-border", '\0', Arg::Maybe), ("footer-border", '\0', Arg::Maybe), ("margin", '\0', Arg::One),
+    ("header-border", '\0', Arg::Maybe), ("footer-border", '\0', Arg::Maybe), ("header-lines-border", '\0', Arg::Maybe),
+    ("list-label", '\0', Arg::One), ("list-label-pos", '\0', Arg::One), ("input-label", '\0', Arg::One),
+    ("input-label-pos", '\0', Arg::One), ("header-label", '\0', Arg::One), ("header-label-pos", '\0', Arg::One),
+    ("footer-label", '\0', Arg::One), ("footer-label-pos", '\0', Arg::One), ("margin", '\0', Arg::One),
     ("padding", '\0', Arg::One), ("info", '\0', Arg::One), ("inline-info", '\0', Arg::None), ("prompt", '\0', Arg::One),
     ("pointer", '\0', Arg::One), ("marker", '\0', Arg::One), ("marker-multi-line", '\0', Arg::One), ("ellipsis", '\0', Arg::One), ("header", '\0', Arg::One),
     ("header-lines", '\0', Arg::One), ("header-first", '\0', Arg::None), ("footer", '\0', Arg::One), ("no-input", '\0', Arg::None),
@@ -422,7 +433,12 @@ impl Opts {
             header_lines: 0,
             header_first: false,
             footer: None,
-            footer_rule: true,
+            list_border: Shape::None,
+            input_border: Shape::None,
+            header_border: Shape::None,
+            footer_border: Shape::Line,
+            labels: Default::default(),
+            default_border: Shape::Rounded,
             margin: [Size::default(); 4],
             padding: [Size::default(); 4],
             border: Shape::None,
@@ -591,19 +607,30 @@ impl Opts {
             "highlight-line" => self.highlight_line = !negated,
             "unicode" => self.unicode = !negated,
             "bold" => self.bold = !negated,
-            "footer-border" => {
-                self.footer_rule = !negated && value != b"none";
-                self.refuse("footer-border", !negated && !matches!(value, b"none" | b"line"));
+            "list-border" | "input-border" | "header-border" | "footer-border" => {
+                let shape = if negated { Shape::None } else { self.section_border(name, &text, value.is_empty())? };
+                match name {
+                    "list-border" => self.list_border = shape,
+                    "input-border" => self.input_border = shape,
+                    "header-border" => self.header_border = shape,
+                    _ => self.footer_border = shape,
+                }
+            }
+            "header-lines-border" => self.refuse("header-lines-border", !negated && value != b"none"),
+            "list-label" | "input-label" | "header-label" | "footer-label" => {
+                let n = ["list-label", "input-label", "header-label", "footer-label"].iter().position(|&l| l == name).unwrap_or(0);
+                self.labels[n].0 = if negated { String::new() } else { text.clone().into_owned() };
+            }
+            "list-label-pos" | "input-label-pos" | "header-label-pos" | "footer-label-pos" => {
+                let n = ["list-label-pos", "input-label-pos", "header-label-pos", "footer-label-pos"].iter().position(|&l| l == name).unwrap_or(0);
+                self.labels[n].1 = parse_label_pos(&text)?;
             }
             "border" => self.border = if negated { Shape::None } else { border_shape(&text)? },
             "border-label" => self.border_label = if negated { String::new() } else { text.clone().into_owned() },
             "border-label-pos" => self.border_label_pos = parse_label_pos(&text)?,
-            "list-border" => self.refuse("list-border", !negated && value != b"none"),
-            "input-border" => self.refuse("input-border", !negated && value != b"none"),
-            "header-border" => self.refuse("header-border", !negated && value != b"none"),
             "margin" => self.margin = parse_sides("margin", &text)?,
             "padding" => self.padding = parse_sides("padding", &text)?,
-            "style" => self.refuse("style", !negated && value != b"default"),
+            "style" => self.style(&text)?,
             "preview" => self.preview = (!negated && !value.is_empty()).then(|| text.into_owned()),
             "no-preview" => self.preview = None,
             "preview-window" if !negated => self.preview_window.parse(&text)?,
@@ -656,6 +683,64 @@ impl Opts {
             None => if self.unicode { "│" } else { "|" }.into(),
             Some(given) => given.chars().nth(n).or_else(|| given.chars().next()).map(String::from).unwrap_or_default(),
         }
+    }
+
+    /// The shape given to a section's border; no shape is the default one, and a list has no `line`.
+    fn section_border(&self, name: &str, text: &str, bare: bool) -> Result<Shape, String> {
+        if bare {
+            return Ok(if name == "list-border" && self.default_border == Shape::Line { Shape::Rounded } else { self.default_border });
+        }
+        match border_shape(text)? {
+            Shape::Line if name == "list-border" => Err("line style is not supported for list border".into()),
+            Shape::Inline => Err(format!("--{name}=inline is not ported yet")),
+            shape => Ok(shape),
+        }
+    }
+
+    /// `--style=default|minimal|full[:SHAPE]`: sets what it sets at once, so that options after it win.
+    fn style(&mut self, text: &str) -> Result<(), String> {
+        self.default_border = Shape::Rounded;
+        match text.to_lowercase().as_str() {
+            "default" | "minimal" => {
+                let minimal = text.eq_ignore_ascii_case("minimal");
+                (self.list_border, self.input_border, self.header_border) = (Shape::None, Shape::None, Shape::None);
+                self.footer_border = Shape::Line;
+                self.preview_window.set_shape(if minimal { Shape::Line } else { Shape::Rounded });
+                self.preview_window.info = !minimal;
+                self.info = Info::Default;
+                self.separator = minimal.then(String::new);
+                self.scrollbar = minimal.then(String::new);
+                self.highlight_line = false;
+                if minimal {
+                    self.gutter = Some(" ".into());
+                    self.colors.push("gutter:-1".into());
+                }
+            }
+            other => {
+                let (name, shape) = other.split_once(':').map_or((other, ""), |(n, s)| (n, s));
+                if name != "full" {
+                    return Err(format!("unsupported style preset: {text}"));
+                }
+                if !shape.is_empty() {
+                    self.default_border = border_shape(shape)?;
+                }
+                let shape = self.default_border;
+                if shape != Shape::Line {
+                    self.list_border = shape;
+                }
+                (self.input_border, self.header_border, self.footer_border) = (shape, shape, shape);
+                self.preview_window.set_shape(shape);
+                self.preview_window.info = true;
+                if shape == Shape::Line {
+                    self.border = shape;
+                }
+                self.info = Info::InlineRight;
+                self.separator = None;
+                self.scrollbar = None;
+                self.highlight_line = true;
+            }
+        }
+        Ok(())
     }
 
     fn refuse(&mut self, name: &'static str, asked: bool) {

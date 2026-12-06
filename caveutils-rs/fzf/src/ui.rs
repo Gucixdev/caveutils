@@ -108,6 +108,8 @@ pub struct Ui {
     pub focus: Option<(usize, usize, bool)>,
     /// The row of the prompt in the picture there is.
     pub prompt_row: Option<usize>,
+    /// The column the input window starts at, among those of the finder.
+    pub prompt_x: usize,
     clicked: Option<(usize, Instant)>,
     pub started: Instant,
     pub preview: Option<Preview>,
@@ -626,7 +628,7 @@ impl Ui {
             }
             Code::Click | Code::RightClick if on_list => {
                 if !self.opts.no_input && self.prompt_row == Some(row - list.y) {
-                    let at = column.saturating_sub(text_width(&opts.prompt));
+                    let at = column.saturating_sub(list.x + self.prompt_x + text_width(&opts.prompt));
                     self.cursor = (at + self.query_off).min(self.query.len());
                     return None;
                 }
@@ -1067,6 +1069,7 @@ pub fn run(opts: Opts) -> Result<ExitCode, String> {
         wrap_caps: (0, 0),
         focus: None,
         prompt_row: None,
+        prompt_x: 0,
         clicked: None,
         started: Instant::now(),
         preview,
