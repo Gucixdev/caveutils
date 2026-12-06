@@ -16,9 +16,10 @@ fzf/test                       # unit tests, the suite of the C version, random 
 fzf/uitest                     # the interface and the original given the same keys: same cells, cursor and output
 fzf/bench                      # time against both, filter mode
 fzf/latency                    # the interface: time to the first picture and from each key to the next one
+lean4/run                      # proofs about the search, and the program held to their model (lean4/README.md)
 ```
 
-It does not replace the installed `fzf` yet. The interface does what the original does in the 308 scenarios of
+It does not replace the installed `fzf` yet. The interface does what the original does in the 309 scenarios of
 `fzf/uitest`: the three layouts, `--multi`, headers and footer, `--info`, colour schemes and `--color`, `--height`,
 `--expect`, `--select-1`, `--exit-0`, `--accept-nth`, line editing, the mouse, `--preview` with `--preview-window`
 (places, sizes, borders, wrapping, scrolling by shift-up/down and the wheel, the placeholders and `FZF_*` variables),

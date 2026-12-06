@@ -153,7 +153,9 @@ struct Remembered {
 
 /// Whether every line that matches `new` also matched `old`.
 fn narrows(opts: &Opts, old: &[u8], new: &[u8]) -> bool {
-    !old.is_empty() && new.starts_with(old) && (!opts.extended || !new.iter().any(|b| b"!|$\\".contains(b)))
+    // `'word'` asks for a whole word; with more typed after it, it is a piece of text again, which may stand anywhere
+    let word = |t: &[u8]| t.len() > 2 && t.starts_with(b"'") && t.ends_with(b"'");
+    !old.is_empty() && new.starts_with(old) && (!opts.extended || !new.iter().any(|b| b"!|$\\".contains(b)) && !old.split(|&b| b == b' ').any(word))
 }
 
 fn rank_chunk(pattern: &Pattern, opts: &Opts, chunk: &Chunk, among: Option<&Hits>, work: &mut Work) -> Hits {
@@ -337,8 +339,10 @@ impl Matcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::algo::{lower, normalize_char};
     use crate::items;
     use crate::opts::{self, Parsed};
+    use std::collections::HashMap;
 
     fn options(args: &[&str]) -> Opts {
         match opts::parse(None, args.iter().map(Into::into)) {
@@ -406,6 +410,72 @@ mod tests {
                 let got = ask(&opts, &mut memory, id as u64 + 1, query, &input[..upto]);
                 assert_eq!(got, ask(&opts, &mut Vec::new(), 1, query, &input[..upto]), "{query:?} {upto}");
             }
+        }
+    }
+
+    #[test]
+    fn longer_queries_that_match_other_lines_are_searched_anew() {
+        let input = chunks(&["xfoo'x\n a foo b\nfoo'y z\nzzz"]);
+        for args in [&[][..], &["--exact"]] {
+            let opts = options(args);
+            let mut memory = Vec::new();
+            for query in ["'foo'", "'foo'x", "'foo'", "'foo' z", "'foo'y", "z 'foo'", "z 'foo'y"] {
+                assert_eq!(ask(&opts, &mut memory, 1, query, &input), ask(&opts, &mut Vec::new(), 1, query, &input), "{args:?} {query:?}");
+            }
+        }
+    }
+
+    /// Every word of up to `longest` of the letters.
+    fn words(letters: &[u8], longest: usize) -> Vec<Vec<u8>> {
+        let mut all = vec![Vec::new()];
+        let mut from = 0;
+        for _ in 0..longest {
+            let to = all.len();
+            for i in from..to {
+                for &letter in letters {
+                    let mut word: Vec<u8> = all[i].clone();
+                    word.push(letter);
+                    all.push(word);
+                }
+            }
+            from = to;
+        }
+        all
+    }
+
+    #[test]
+    fn where_results_are_reused_no_other_line_can_match() {
+        let lines = words(b"aAb' ^", 4);
+        for args in [&[][..], &["--exact"], &["--no-extended"]] {
+            let opts = options(args);
+            let queries = words(b"aAb' ^\\", 5);
+            let found: HashMap<&[u8], Vec<bool>> = queries
+                .iter()
+                .map(|q| {
+                    let pattern = Pattern::new(&opts, q);
+                    let mut work = Work::default();
+                    (&q[..], lines.iter().map(|l| pattern.is_empty() || pattern.rank(l, &mut work).is_some()).collect())
+                })
+                .collect();
+            for new in &queries {
+                for cut in 0..new.len() {
+                    let old = &new[..cut];
+                    if narrows(&opts, old, new) {
+                        let lost = found[&new[..]].iter().zip(&found[old]).position(|(&now, &before)| now && !before);
+                        assert_eq!(lost.map(|i| String::from_utf8_lossy(&lines[i])), None, "{args:?} {} then {}", old.escape_ascii(), new.escape_ascii());
+                    }
+                }
+            }
+        }
+    }
+
+    /// What lean4/Fzf/Narrow.lean takes for granted about the tables, on every character there is.
+    #[test]
+    fn the_tables_are_as_the_proof_takes_them() {
+        for c in (0..=u32::from(char::MAX)).filter_map(char::from_u32) {
+            assert!(lower(c) != '\'' || c == '\'', "{c:?} lowers to a quote");
+            let plain = normalize_char(c);
+            assert!(lower(plain) != plain || normalize_char(lower(c)) == plain, "{c:?} gives {plain:?}");
         }
     }
 }

@@ -280,6 +280,8 @@ S = {
     "bind-toggle-sort": ("xxabc\nabc\nzzzzabc\n", ["--bind=ctrl-t:toggle-sort"], [["=abc"], ["C-t"], ["C-t"], ["C-t"], ["Enter"]]),
     "bind-search": (FRUIT, ["--disabled", "--bind=ctrl-t:enable-search,ctrl-r:disable-search,ctrl-s:toggle-search"], [["=ban"], ["C-t"], ["C-r"], ["C-u", "=ch"], ["C-s"], ["C-s"], ["=zz"], ["Enter"]]),
     "disabled": (FRUIT, ["--disabled", "--query=ban"], [["=x"], ["Up"], ["Enter"]]),
+    # a longer query that matches lines the shorter one did not: nothing found before may be searched instead of all
+    "narrow-word": ("xfoo'x\n a foo b\nfoo'y z\nzzz\n", [], [["='foo'"], ["=x"], ["BSpace"], ["= z"], ["Enter"]]),
     "bind-query-color-attr": (FRUIT, ["--query=ban", "--color=query:196:underline,prompt:italic,info:underline,hl:underline"], []),
     "bind-disabled-color": (FRUIT, ["--disabled", "--query=ban", "--color=query:196,info:100"], []),
     "bind-disabled-color-own": (FRUIT, ["--disabled", "--query=ban", "--color=query:196:underline,disabled:33"], []),
