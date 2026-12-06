@@ -10,7 +10,6 @@ mod keys;
 mod lines;
 mod ops;
 mod selection;
-mod session;
 mod sys;
 #[allow(dead_code)]
 #[path = "../../fzf/src/term.rs"]
@@ -51,20 +50,18 @@ const SEQUENCE: Duration = Duration::from_millis(30);
 const ENTER_SCREEN: &[u8] = b"\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?1h\x1b=";
 const LEAVE_SCREEN: &[u8] = b"\x1b[?1l\x1b>\x1b[?7h\x1b[?25h\x1b[?1049l";
 
-const USAGE: &str = "usage: nnn [-HdiRuSV] [-s name] [path]
+const USAGE: &str = "usage: nnn [-HdiRuV] [path]
   -H  show hidden files
   -d  detail columns
   -i  what the hovered file is, as `file` says it
   -R  do not go around at the ends of the list
   -u  a file operation asks about the selection only when nothing is picked in this run
-  -s  begin with the session of that name (not when a path is given)
-  -S  persistent session: `@`, or the one of -s, is kept up to date on leaving
   -V  version
-This is a port in progress: the list, moving around, the filter, the selection and trash, remove, copy, move and rename (x X p v ^R), and sessions (s). NNN_OPENER, NNN_TMPFILE, NNN_COLORS, NNN_FCOLORS, NNN_BAR and
+This is a port in progress: the list, moving around, the filter, the selection and trash, remove, copy, move and rename (x X p v ^R). NNN_OPENER, NNN_TMPFILE, NNN_COLORS, NNN_FCOLORS, NNN_BAR and
 NNN_CAPTION, NNN_SEL and NNN_TRASH are read as by the C version.";
 
 /// Keys of the C version that do nothing here yet.
-const NOT_YET: &str = "?!*:;=>]0'123456789BEJPRTbcefoprtuwz";
+const NOT_YET: &str = "?!*:;=>]0'123456789BEJPRTbcefoprstuwz";
 const NOT_YET_CTRL: &str = "fnoqtwj";
 
 pub struct App {
@@ -87,10 +84,6 @@ pub struct App {
     job: Option<Job>,
     /// With a selection made here, operations use it without asking which.
     prefer_selection: bool,
-    /// The session that was loaded, which `-S` keeps up to date.
-    session: Option<String>,
-    persistent: bool,
-    sessions: Option<PathBuf>,
     /// `NNN_TRASH` is set: x trashes.
     trash: bool,
     cursor: Cursor,
@@ -513,7 +506,6 @@ impl App {
             Char('p') | Ctrl('p') => self.operate(Op::Copy),
             Char('v') | Ctrl('v') => self.operate(Op::Move),
             Ctrl('r') => self.operate(Op::Rename),
-            Char('s') => self.session_menu(),
             Char('S') => self.message = Some(format::size(self.selected_size())),
             Down | Char('j') => self.cursor.down(n, rows, self.around),
             Up | Char('k') => self.cursor.up(n, rows, self.around),
@@ -669,31 +661,19 @@ struct Options {
     file_info: bool,
     around: bool,
     prefer_selection: bool,
-    session: Option<String>,
-    persistent: bool,
     path: Option<PathBuf>,
 }
 
 fn options(arguments: impl Iterator<Item = OsString>) -> Result<Option<Options>, String> {
-    let mut options = Options { shown: Shown { hidden: false, links: true }, file_info: false, around: true, prefer_selection: false, session: None, persistent: false, path: None };
+    let mut options = Options { shown: Shown { hidden: false, links: true }, file_info: false, around: true, prefer_selection: false, path: None };
     let mut only_paths = false;
-    let mut arguments = arguments.peekable();
-    while let Some(argument) = arguments.next() {
+    for argument in arguments {
         let bytes = argument.as_bytes();
         if !only_paths && bytes == b"--" {
             only_paths = true;
         } else if !only_paths && bytes.len() > 1 && bytes[0] == b'-' {
-            for (at, &letter) in bytes.iter().enumerate().skip(1) {
+            for &letter in &bytes[1..] {
                 match letter {
-                    b's' => {
-                        // the name is the rest of this word, or the next one
-                        let rest = &bytes[at + 1..];
-                        let name = if rest.is_empty() { arguments.next().map(|n| n.as_bytes().to_vec()) } else { Some(rest.to_vec()) };
-                        let name = name.ok_or_else(|| format!("-s needs a name\n{USAGE}"))?;
-                        options.session = Some(String::from_utf8_lossy(&name).into_owned());
-                        break;
-                    }
-                    b'S' => options.persistent = true,
                     b'H' => options.shown.hidden = true,
                     b'i' => options.file_info = true,
                     b'R' => options.around = false,
@@ -717,9 +697,6 @@ fn options(arguments: impl Iterator<Item = OsString>) -> Result<Option<Options>,
             return Err(format!("one path at most\n{USAGE}"));
         }
     }
-    if options.persistent && options.session.is_none() {
-        options.session = Some(session::LAST.into());
-    }
     Ok(Some(options))
 }
 
@@ -742,7 +719,6 @@ fn run() -> Result<ExitCode, String> {
     let first_directory = if hover.is_empty() { directory.clone() } else { here };
 
     let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
-    let home_for_sessions = home.clone();
     let selection = match std::env::var_os("NNN_SEL").filter(|s| !s.is_empty()) {
         Some(file) => absolute(Path::new(&file)).ok(),
         None => configuration(home.as_deref()).map(|c| c.join(".selection")),
@@ -767,9 +743,6 @@ fn run() -> Result<ExitCode, String> {
         file_info: options.file_info,
         around: options.around,
         prefer_selection: options.prefer_selection,
-        session: options.session.clone(),
-        persistent: options.persistent,
-        sessions: configuration(home_for_sessions.as_deref()).map(|c| c.join("sessions")),
         trash: text("NNN_TRASH").is_some_and(|t| !t.is_empty()),
         screen_rows: 0,
         ask: None,
@@ -785,18 +758,7 @@ fn run() -> Result<ExitCode, String> {
     tty.raw().map_err(lost)?;
     tty.switch(ENTER_SCREEN, LEAVE_SCREEN).map_err(lost)?;
     let (mut rows, mut columns) = tty.size();
-    let first_rows = app.listed_rows(rows);
-    // a session asked for by name brings its own directory, unless a path was given
-    let loaded = match options.session.as_deref().filter(|_| options.path.is_none()) {
-        Some(name) => app.load_session(name, false, false, first_rows),
-        None => false,
-    };
-    if !loaded {
-        if options.path.is_some() {
-            app.session = None;
-        }
-        app.load(&hover, first_rows);
-    }
+    app.load(&hover, app.listed_rows(rows));
 
     let mut on_screen: Option<Grid> = None;
     // where the cursor of the terminal is shown, while something is typed
@@ -848,7 +810,6 @@ fn run() -> Result<ExitCode, String> {
         }
     };
     tty.restore();
-    app.keep_session();
     if matches!(quit, Some(Quit::Picked)) {
         // the selection is the answer: it goes to the output, and its file stays
         let mut out = io::stdout();

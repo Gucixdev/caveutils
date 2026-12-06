@@ -31,17 +31,11 @@ other disks, `NNN_TRASH_HOME_ONLY=1` for the home one only). Copy, move and remo
 `mv -i` and `rm -vr` on the terminal and ask there, as the C version does.
 
 `nnn/uitest` shows the same screens, selection files, exit codes, shell lines, opened files and, for the 39 scenarios of
-file operations, the same files and trash left behind, as the C version in its 163 scenarios.
-
-Sessions (`s`): `'s'ave/'l'oad/'r'estore?`. Save asks for a name (the name of the loaded session is already in the
-line), load asks for one and keeps what was on the screen as `@` first, restore brings `@` back and uses it up. A
-session keeps the directory, the one before it, the hovered name, the filter and `h`, `l`, `d`. `-s NAME` begins with
-a session (not when a path is given), `-S` keeps `@`, or the session of `-s`, up to date on leaving. They are files in
-`~/.config/nnn/sessions`.
+file operations, the same files and trash left behind, as the C version in its 148 scenarios.
 
 ## What is not ported yet
 
-Not at all, by choice, the rarely used parts of the C version: copy and move under another
+Sessions (next), and then not at all, by choice, the rarely used parts of the C version: copy and move under another
 name (`w`), editing the selection (`E`), batch rename (`R`), new files, `e` and "open with", running commands, the sort
 menu, contexts `1`-`8`, the preview, help, plugins, bookmarks, the question on opening an archive, the mouse, hints for
 a held modifier, and the other options. The list does not refresh by itself: `^L`. A key of the C
@@ -58,8 +52,6 @@ version that does nothing here says so; the hint bar already lists all of them.
 - `p` and `v` with nothing selected say `0 selected`; the C version opens an editor to type the selection into.
 - Any `NNN_TRASH` that is not empty means the built in trash; the C version runs the program it names (`1` is
   `trash-put`), and only `2` and `3` are the built in one. Unset, `x` removes like `X`.
-- Sessions are one directory and the filter, not the contexts `1`-`8`, and the file is text, not a copy of the memory of
-  the C version: the sessions of one version cannot be read by the other. A name with a `/` fails.
 - Rename does not have `Tab` (completing a name of the list) or the other editing keys of the C version beyond
   `^A ^E ^B ^F ^W ^K ^U ^L ^D`, `Backspace`, `Delete`, `Home` and `End`.
 - On leaving, a selection file is removed only if this run wrote it; the C version removes whatever is there, also what

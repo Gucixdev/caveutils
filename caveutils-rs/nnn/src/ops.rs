@@ -44,16 +44,6 @@ pub enum Ask {
     /// The name taken is there: `overwrite?`
     Overwrite { to: PathBuf, copy: bool },
     Line(Line),
-    /// `'s'ave/'l'oad/'r'estore?`
-    Session,
-}
-
-/// What a line is for.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Purpose {
-    Rename,
-    SaveSession,
-    LoadSession,
 }
 
 /// The line of rename, in the place of the status line.
@@ -63,7 +53,6 @@ pub struct Line {
     pub at: usize,
     /// The name was left as it was: it is asked for again as the name of a copy.
     copy: bool,
-    pub purpose: Purpose,
 }
 
 /// A command for the terminal; `then` is what is done with its result.
@@ -111,7 +100,7 @@ fn editable(name: &[u8]) -> Vec<char> {
 impl Line {
     fn new(prompt: &'static str, name: &[u8], copy: bool) -> Line {
         let text = editable(name);
-        Line { prompt, at: text.len(), text, copy, purpose: Purpose::Rename }
+        Line { prompt, at: text.len(), text, copy }
     }
 
     fn erase_before(&mut self) {
@@ -310,17 +299,6 @@ impl App {
                 _ => {}
             },
             Ask::Sure { op, of, count, again } => self.sure_answered(op, of, count, again, key),
-            Ask::Session => match key {
-                Key::Char('s') => {
-                    let kept = self.session.as_deref().filter(|n| *n != crate::session::LAST).unwrap_or_default().as_bytes().to_vec();
-                    self.session_line(Purpose::SaveSession, "session name: ", &kept);
-                }
-                Key::Char('l') => self.session_line(Purpose::LoadSession, "session name: ", b""),
-                Key::Char('r') => {
-                    self.load_session("", true, true, rows);
-                }
-                _ => {}
-            },
             Ask::Overwrite { to, copy } => {
                 if matches!(key, Key::Char('y' | 'Y')) {
                     self.rename_to(&to, copy, rows);
@@ -331,38 +309,15 @@ impl App {
                     self.message = Some(line.prompt.to_string());
                     self.ask = Some(Ask::Line(line));
                 }
-                Edit::Done => self.line_done(line, rows),
+                Edit::Done => self.named(line, rows),
                 Edit::Cancelled => {
                     line.text.clear();
-                    self.line_done(line, rows);
+                    self.named(line, rows);
                 }
             },
         }
         if self.ask.is_none() && self.message.as_deref() == Some("") {
             self.message = None;
-        }
-    }
-
-    /// The key of sessions.
-    pub fn session_menu(&mut self) {
-        self.ask(Ask::Session, "'s'ave/'l'oad/'r'estore?".into());
-    }
-
-    fn session_line(&mut self, purpose: Purpose, prompt: &'static str, name: &[u8]) {
-        let mut line = Line::new(prompt, name, false);
-        line.purpose = purpose;
-        self.ask(Ask::Line(line), prompt.into());
-    }
-
-    fn line_done(&mut self, line: Line, rows: isize) {
-        let name = String::from_utf8(line.bytes()).unwrap_or_default();
-        match line.purpose {
-            Purpose::Rename => self.named(line, rows),
-            Purpose::SaveSession if !name.is_empty() => self.save_session(&name),
-            Purpose::LoadSession if !name.is_empty() => {
-                self.load_session(&name, false, true, rows);
-            }
-            _ => {}
         }
     }
 
