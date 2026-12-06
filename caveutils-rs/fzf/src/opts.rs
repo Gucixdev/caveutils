@@ -81,6 +81,8 @@ pub struct Height {
 #[derive(Clone)]
 pub struct Opts {
     pub query: Vec<u8>,
+    /// Ours: when nothing matches, look for the words with mistakes in them.
+    pub typos: bool,
     pub select_1: bool,
     pub exit_0: bool,
     pub sync: bool,
@@ -182,6 +184,8 @@ Interface: -q/--query -1/--select-1 -0/--exit-0 --sync -m/--multi[=N] --cycle --
 Keys:      --bind --toggle-sort
 Preview:   --preview --preview-window --preview-border --no-preview --with-shell
 Other:     -f/--filter --print-query --accept-nth --read0 --print0 --ansi
+Not in fzf: --typos: a word of 5 characters or more written without ' ^ $ ! is also found with a mistake in it
+           (a character wrong, missing, added, or two swapped), of 9 or more with two
 
 Not ported yet: --preview-label --border and the other frames, --margin --padding --wrap --track --history --listen";
 
@@ -223,6 +227,7 @@ const SEARCH: &[(&str, char, Arg)] = &[
     ("with-nth", '\0', Arg::One), ("delimiter", 'd', Arg::One), ("tac", '\0', Arg::None), ("sort", 's', Arg::None),
     ("tiebreak", '\0', Arg::One), ("filter", 'f', Arg::One), ("print-query", '\0', Arg::None), ("read0", '\0', Arg::None),
     ("print0", '\0', Arg::None), ("ansi", '\0', Arg::None), ("help", 'h', Arg::None), ("version", '\0', Arg::None),
+    ("typos", '\0', Arg::None),
 ];
 
 pub fn field(s: &str) -> Option<Field> {
@@ -344,6 +349,7 @@ impl Opts {
     fn new() -> Opts {
         Opts {
             query: Vec::new(),
+            typos: false,
             select_1: false,
             exit_0: false,
             sync: false,
@@ -453,6 +459,7 @@ impl Opts {
             "accept-nth" => self.accept_nth = if negated { Vec::new() } else { template(&text)? },
             "header-lines" => self.header_lines = if negated { 0 } else { number(name, &text)? },
             "query" => self.query = value.to_vec(),
+            "typos" => self.typos = !negated,
             "select-1" => self.select_1 = !negated,
             "exit-0" => self.exit_0 = !negated,
             "sync" => self.sync = !negated,

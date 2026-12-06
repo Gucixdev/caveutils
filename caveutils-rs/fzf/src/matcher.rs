@@ -203,7 +203,8 @@ fn answer(opts: &Opts, memory: &mut Vec<Remembered>, request: Request, latest: &
     let pattern = Pattern::new(opts, &query);
     // only the results of queries that lead up to this one are of further use
     memory.retain(|r| r.query == query || narrows(opts, &r.query, &query));
-    let base = memory.last();
+    // where words may have mistakes a longer query is not a narrower one: only its own results are of use
+    let base = memory.last().filter(|r| r.query == query || !pattern.forgives());
     let same = base.is_some_and(|r| r.query == query);
 
     let mut hits: Vec<Option<Arc<Hits>>> = (0..chunks.len()).map(|c| base.filter(|_| same).and_then(|r| r.hits.get(c).cloned())).collect();
@@ -477,5 +478,45 @@ mod tests {
             let plain = normalize_char(c);
             assert!(lower(plain) != plain || normalize_char(lower(c)) == plain, "{c:?} gives {plain:?}");
         }
+    }
+
+    #[test]
+    fn with_typos_the_better_reading_of_a_word_counts() {
+        let input = chunks(&["src/launcher.rs\nsrc/menu.rs\nxlxaxuxcxnxhxexrx", "docs/launcher.md\nzzz"]);
+        for (args, query, want) in [
+            (&[][..], "laucnher", &["xlxaxuxcxnxhxexrx"][..]),
+            // the word in one piece with one mistake goes above its characters strewn over a line
+            (&["--typos"], "laucnher", &["src/launcher.rs", "docs/launcher.md", "xlxaxuxcxnxhxexrx"]),
+            (&["--typos"], "laucnher docs", &["docs/launcher.md"]),
+            (&["--typos"], "laucnher !docs", &["src/launcher.rs", "xlxaxuxcxnxhxexrx"]),
+            // the signs mean what they say
+            (&["--typos"], "'laucnher", &[]),
+            (&["--typos"], "^laucnh", &[]),
+            // a short word with a mistake would be found anywhere
+            (&["--typos"], "mneu", &[]),
+            (&["--typos", "--exact"], "menux", &["src/menu.rs"]),
+            (&["--typos", "--no-extended"], "src/mneu", &["src/menu.rs"]),
+            (&["--typos", "--no-sort"], "laucnher", &["src/launcher.rs", "xlxaxuxcxnxhxexrx", "docs/launcher.md"]),
+        ] {
+            assert_eq!(ask(&options(args), &mut Vec::new(), 1, query, &input), want, "{args:?} {query}");
+        }
+    }
+
+    /// A word that is long enough to have mistakes only now is not looked for among the results of its beginning.
+    #[test]
+    fn with_typos_a_longer_query_is_searched_anew() {
+        let input = chunks(&["a manus b\nthe menu", "mnus\nzz"]);
+        for args in [&["--typos"][..], &["--typos", "--exact"]] {
+            let opts = options(args);
+            let mut memory = Vec::new();
+            for (n, query) in ["menu", "menus", "menuss", "menus", "menu", "menus zz"].into_iter().enumerate() {
+                let id = n as u64 + 1;
+                assert_eq!(ask(&opts, &mut memory, id, query, &input), ask(&opts, &mut Vec::new(), id, query, &input), "{args:?} {query}");
+            }
+        }
+        let opts = options(&["--typos", "--exact"]);
+        let mut memory = Vec::new();
+        assert_eq!(ask(&opts, &mut memory, 1, "menu", &input), ["the menu"]);
+        assert_eq!(ask(&opts, &mut memory, 2, "menus", &input), ["mnus", "the menu", "a manus b"]);
     }
 }

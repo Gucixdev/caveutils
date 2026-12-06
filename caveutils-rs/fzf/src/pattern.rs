@@ -3,9 +3,10 @@
 
 use std::ops::Range;
 
-use crate::algo::{Kind, Needle, Scoring, Scratch, Sym, has_subsequence, is_space, leading_spaces, lower, normalize_char, trailing_spaces};
+use crate::algo::{Kind, Needle, Scoring, Scratch, Sym, fold, has_subsequence, is_space, leading_spaces, lower, normalize_char, trailing_spaces};
 use crate::ansi::{self, Span};
 use crate::opts::{Case, Crit, Delim, Field, Opts, Part};
+use crate::typo::{Loose, Near};
 
 /// Decodes UTF-8 the way the C version does: every byte that is not part of a valid character becomes one U+FFFD.
 pub fn decode_into(bytes: &[u8], out: &mut Vec<char>) {
@@ -96,11 +97,21 @@ struct Term {
     case_sensitive: bool,
     normalize: bool,
     chars: Vec<char>,
+    /// With `--typos`, for a word written without any of the signs: how else it may be found.
+    loose: Option<Loose>,
 }
 
 impl Term {
     fn needle(&self) -> Needle<'_> {
         Needle { chars: &self.chars, case_sensitive: self.case_sensitive, normalize: self.normalize }
+    }
+
+    /// Where a field of the line comes closest to the word, when the word may have mistakes.
+    fn near<S: Sym>(&self, chars: &[S], fields: &[Range<usize>]) -> Option<(&Loose, Near, usize)> {
+        let loose = self.loose.as_ref()?;
+        let needle = self.needle();
+        let found = fields.iter().filter_map(|f| Some((loose.find(f.len(), |i| fold(chars[f.start + i].ch(), needle))?, f.start)));
+        found.min_by_key(|(near, _)| near.errors).map(|(near, from)| (loose, near, from))
     }
 }
 
@@ -207,7 +218,9 @@ fn parse_extended(opts: &Opts, query: &[char]) -> (Vec<Vec<Term>>, bool) {
         if kind == Kind::Fuzzy && opts.algo_v1 {
             kind = Kind::FuzzyV1;
         }
-        set.push(Term { kind, inverse, case_sensitive, normalize, chars: w.to_vec() });
+        // only a word written without any of the signs may be found with mistakes
+        let loose = (opts.typos && w.len() == token.len()).then(|| Loose::new(w)).flatten();
+        set.push(Term { kind, inverse, case_sensitive, normalize, chars: w.to_vec(), loose });
         switch_set = true;
         sortable |= !inverse;
     }
@@ -216,6 +229,9 @@ fn parse_extended(opts: &Opts, query: &[char]) -> (Vec<Vec<Term>>, bool) {
     }
     (sets, sortable)
 }
+
+/// What one mistake takes off the score of a word.
+const MISTAKE: i32 = 8;
 
 fn clamp16(v: i64) -> u16 {
     v.clamp(0, u16::MAX as i64) as u16
@@ -239,7 +255,8 @@ impl<'o> Pattern<'o> {
                 (true, false) => Kind::Fuzzy,
                 (true, true) => Kind::FuzzyV1,
             };
-            (vec![vec![Term { kind, inverse: false, case_sensitive, normalize, chars }]], true)
+            let loose = opts.typos.then(|| Loose::new(&chars)).flatten();
+            (vec![vec![Term { kind, inverse: false, case_sensitive, normalize, chars, loose }]], true)
         };
         Pattern { opts, scoring: Scoring::new(opts.scheme), sets, sortable }
     }
@@ -323,13 +340,21 @@ impl<'o> Pattern<'o> {
         let mut last = 0;
         for set in &self.sets {
             for term in set.iter().filter(|t| !t.inverse) {
-                let end = fields.iter().find_map(|f| {
-                    let before = out.len();
+                let before = out.len();
+                let mut hit = fields.iter().find_map(|f| {
                     let m = self.scoring.positions(term.kind, self.opts.forward, &chars[f.clone()], term.needle(), scratch, out)?;
                     out[before..].iter_mut().for_each(|p| *p += f.start);
-                    Some(m.end + f.start)
+                    Some((m.end + f.start, m.score))
                 });
-                if let Some(end) = end {
+                if let Some((loose, near, from)) = term.near(chars, fields) {
+                    let points = self.near_points(term, chars, &near, from);
+                    if hit.is_none_or(|(_, score)| points > score) {
+                        out.truncate(before);
+                        loose.align(near.end, &|i| fold(chars[from + i].ch(), term.needle()), |p| out.push(from + p));
+                        hit = Some((from + near.end, points));
+                    }
+                }
+                if let Some((end, _)) = hit {
                     last = last.max(end);
                     break;
                 }
@@ -338,6 +363,17 @@ impl<'o> Pattern<'o> {
         out.sort_unstable();
         out.dedup();
         last
+    }
+
+    /// Whether a word of it may be found with mistakes. A longer query may then match lines a shorter one did not.
+    pub fn forgives(&self) -> bool {
+        self.sets.iter().flatten().any(|t| t.loose.is_some())
+    }
+
+    /// What a word found with mistakes scores: as the characters that are right would in one piece, less what the
+    /// mistakes cost. Above characters of the word strewn over a line, below the word written right.
+    fn near_points<S: Sym>(&self, term: &Term, chars: &[S], near: &Near, from: usize) -> i32 {
+        self.scoring.in_one_piece(chars, from + near.start, term.chars.len() - near.errors) - MISTAKE * near.errors as i32
     }
 
     /// Whether results are to be put in order of rank.
@@ -396,7 +432,7 @@ impl<'o> Pattern<'o> {
         };
         if text.is_ascii() {
             // most lines fail here, before anything is scored
-            let possible = self.sets.iter().all(|set| set.iter().any(|t| t.inverse || has_subsequence(text, t.needle())));
+            let possible = self.sets.iter().all(|set| set.iter().any(|t| t.inverse || t.loose.is_some() || has_subsequence(text, t.needle())));
             if possible { self.rank_text(text, text, scratch) } else { None }
         } else {
             decode_into(text, chars);
@@ -425,6 +461,12 @@ impl<'o> Pattern<'o> {
                     let m = self.scoring.run(term.kind, self.opts.forward, &chars[f.clone()], needle, self.opts.trace, scratch)?;
                     Some((m.start + f.start, m.end + f.start, m.score))
                 });
+                // of the two ways to find a word the better one counts
+                let near = term.near(chars, fields).map(|(_, near, from)| (from + near.start, from + near.end, self.near_points(term, chars, &near, from)));
+                let hit = match (hit, near) {
+                    (Some(written), Some(near)) => Some(if near.2 > written.2 { near } else { written }),
+                    (written, near) => written.or(near),
+                };
                 match hit {
                     Some(_) if term.inverse => {}
                     Some(h) => {
@@ -477,5 +519,33 @@ impl<'o> Pattern<'o> {
             key |= (value as u64) << (48 - 16 * n);
         }
         Some(key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::opts::{Parsed, parse};
+
+    /// What is drawn highlighted: the characters of the way the word was found.
+    #[test]
+    fn a_word_with_a_mistake_highlights_where_it_was_found() {
+        let Ok(Parsed::Run(opts)) = parse(None, ["--typos".into()].into_iter()) else { panic!("--typos") };
+        for (query, line, want) in [
+            ("laucnher", "src/launcher.rs", "src/LAUNCHER.rs"),
+            ("lanncher", "src/launcher.rs", "src/LAuNCHER.rs"),
+            // the better of the two ways counts: this line also holds the characters in order, strewn
+            ("launch", "xlxaxuxnxcxxxh launcx", "xlxaxuxnxcxxxh LAUNCx"),
+            // characters in order that each begin a word score higher
+            ("launch", "l.a.u.n.c.x.x.h launcx", "L.A.U.N.C.x.x.H launcx"),
+            ("launch rs", "launch.rs", "LAUNCH.RS"),
+            ("wnidow", "żółty window", "żółty WINDOW"),
+        ] {
+            let pattern = Pattern::new(&opts, query.as_bytes());
+            let mut places = Vec::new();
+            pattern.positions(line.as_bytes(), &mut Work::default(), &mut places);
+            let shown: String = line.chars().enumerate().map(|(i, c)| if places.contains(&i) { c.to_ascii_uppercase() } else { c }).collect();
+            assert_eq!(shown, want, "{query}");
+        }
     }
 }

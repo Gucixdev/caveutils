@@ -150,7 +150,7 @@ pub fn normalize_char(c: char) -> char {
 }
 
 #[inline]
-fn fold(mut c: char, n: Needle) -> char {
+pub fn fold(mut c: char, n: Needle) -> char {
     if !n.case_sensitive {
         c = lower(c);
     }
@@ -250,6 +250,13 @@ impl Scoring {
 
     fn bonus_at<S: Sym>(&self, t: &[S], i: usize) -> i32 {
         if i == 0 { self.bonus_white } else { self.matrix[self.class(t[i - 1].ch())][self.class(t[i].ch())] as i32 }
+    }
+
+    /// What `length` matched characters in a row score, the first of them at `start`.
+    pub fn in_one_piece<S: Sym>(&self, t: &[S], start: usize, length: usize) -> i32 {
+        let first = self.bonus_at(t, start);
+        let length = length as i32;
+        SCORE_MATCH * length + first * BONUS_FIRST_MULT + first.max(BONUS_CONSECUTIVE) * (length - 1)
     }
 
     /// Runs one matcher. `trace` asks the fuzzy matcher to walk back to the exact first matched character; without it

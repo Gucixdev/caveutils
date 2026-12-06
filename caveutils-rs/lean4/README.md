@@ -22,6 +22,10 @@ The theorems are about a model written by hand after the Rust, not about the Rus
 Writing `narrows_sound` down turned up a bug: after `'foo'` (a whole word), typing `x` makes it a piece of text, which
 the search over the old results lost. `narrows` now refuses that step.
 
+With `--typos` a longer query may match more, so where a word may have mistakes the interface does not search in the
+results of a shorter query at all. The finding with mistakes is not proved: unit tests hold it to a plain table on all
+short words and texts, and `fzf/typocheck` holds the program to the same worked out the slow way.
+
 ## Tested
 
 - `check.py` asks the Lean definitions and the program the same questions: 4681 queries (up to four of `aAeéÉ' ^`) on

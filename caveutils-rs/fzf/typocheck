@@ -1,0 +1,139 @@
+#!/usr/bin/env -S python3 -I
+"""typocheck - `--typos`, which the original does not have, so there is nothing to compare it with.
+
+    fzf/typocheck                which lines are printed, against the same worked out the slow way, on made-up lines
+    fzf/typocheck --rank LIST    on the lines of LIST: how far up a word comes when typed with a mistake, and what the
+                                 flag changes for words and path abbreviations typed without one
+
+Env: RS_FZF (default target/release/fzf).
+"""
+import os, random, re, subprocess, sys
+
+RS = os.environ.get("RS_FZF", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "target/release/fzf"))
+
+def run(data, *args):
+    done = subprocess.run([RS, *args], input=data, capture_output=True, env={**os.environ, "FZF_DEFAULT_OPTS": ""})
+    if done.returncode > 1:
+        sys.exit(f"typocheck: {RS} {args}: {done.stderr.decode(errors='replace')}")
+    return done.stdout.decode("utf-8", "replace").splitlines()
+
+# --- the slow way ---
+
+def subsequence(w, line):
+    rest = iter(line)
+    return all(c in rest for c in w)
+
+def closest(w, line):
+    """The least number of mistakes (changed, left out, added, two swapped) between w and any piece of the line."""
+    m = len(w)
+    two, one, best = None, list(range(m + 1)), m
+    for j, c in enumerate(line):
+        column = [0] * (m + 1)
+        for i in range(1, m + 1):
+            d = min(one[i - 1] + (w[i - 1] != c), one[i] + 1, column[i - 1] + 1)
+            if two and i > 1 and w[i - 1] == line[j - 1] and w[i - 2] == c:
+                d = min(d, two[i - 2] + 1)
+            column[i] = d
+        two, one, best = one, column, min(best, column[m])
+    return best
+
+def matches(term, line):
+    fold = (lambda s: s) if any(c.isupper() for c in term) else str.lower
+    if term.startswith("!"):
+        return fold(term[1:]) not in fold(line)
+    if term.startswith("'"):
+        return fold(term[1:]) in fold(line)
+    if term.startswith("^"):
+        return fold(line).startswith(fold(term[1:]))
+    w, line = fold(term), fold(line)
+    allowed = 0 if len(w) < 5 or len(w) > 64 else 1 if len(w) < 9 else 2
+    return subsequence(w, line) or (allowed > 0 and closest(w, line) <= allowed)
+
+def made_up(r, count):
+    names = "src lib docs Main parse config index readme launcher window settings matcher żółw łąka menu".split()
+    return [r.choice("/_- ").join(r.choice(names) for _ in range(r.randrange(1, 5))) + r.choice(["", ".rs", ".md", f"_{n}"])
+            for n in range(count)]
+
+def mistyped(r, piece):
+    s = list(piece)
+    for _ in range(r.choice([1, 1, 2, 3])):
+        i, kind = r.randrange(len(s)), r.randrange(4)
+        if kind == 0 and i + 1 < len(s):
+            s[i], s[i + 1] = s[i + 1], s[i]
+        elif kind == 1 and len(s) > 1:
+            del s[i]
+        elif kind == 2:
+            s.insert(i, r.choice("abeinorsż./_"))
+        else:
+            s[i] = r.choice("abeinorsAMŻ./_")
+    return "".join(s)
+
+def check():
+    r = random.Random(3)
+    lines = made_up(r, 1500)
+    data = "".join(line + "\n" for line in lines).encode()
+
+    def word():
+        while True:
+            line, n = r.choice(lines), r.randrange(4, 15)
+            start = r.randrange(max(1, len(line) - n))
+            w = mistyped(r, line[start:start + n])
+            # no spaces and no signs: those are added where they are wanted
+            if len(w) > 1 and not re.search(r"[ |\\]|^[!'^]|\$$", w):
+                return w
+
+    queries = [word() for _ in range(220)] + [f"{word()} {word()}" for _ in range(30)]
+    queries += [f"{word()} {sign}{word()}" for sign in "!'^" for _ in range(10)]
+    wrong = printed = 0
+    for q in queries:
+        want = sorted(line for line in lines if all(matches(t, line) for t in q.split()))
+        got = sorted(run(data, "--typos", "--literal", "-f", q))
+        printed += len(want)
+        if want != got:
+            wrong += 1
+            if wrong < 4:
+                print(f"differs: {q!r}: {len(want)} wanted, {len(got)} printed: {sorted(set(want) ^ set(got))[:3]}")
+    print(f"typocheck: {len(queries) - wrong}/{len(queries)} queries print the lines of the slow way ({printed} in all)")
+    return 1 if wrong or printed < 5000 else 0
+
+# --- the order ---
+
+def rank(path):
+    data = open(path, "rb").read()
+    lines = data.decode("utf-8", "replace").splitlines()
+    words = sorted({w for line in lines for w in re.findall(r"[a-z]+", line.lower()) if 5 <= len(w) <= 14})
+    r = random.Random(7)
+    cases = []
+    for w in r.sample(words, min(400, len(words))):
+        while True:
+            i, kind, c = r.randrange(len(w)), r.randrange(4), r.choice("abcdefghijklmnopqrstuvwxyz")
+            t = [w[:i] + w[i + 1:i + 2] + w[i:i + 1] + w[i + 2:], w[:i] + w[i + 1:], w[:i] + c + w[i:], w[:i] + c + w[i + 1:]][kind]
+            if t != w and t not in words and len(t) >= 5:
+                break
+        cases.append((w, t))
+    for flags in [[], ["--typos"]]:
+        found = [(w, run(data, *flags, "-f", t)[:5]) for w, t in cases]
+        first = sum(bool(out) and w in out[0].lower() for w, out in found)
+        five = sum(any(w in line.lower() for line in out) for w, out in found)
+        print(f"a word with one mistake, {' '.join(flags) or 'without the flag':16}: in the first line {100 * first / len(cases):.1f}%, "
+              f"in the first five {100 * five / len(cases):.1f}% of {len(cases)}")
+    whole = r.sample(words, min(300, len(words)))
+    pairs = [(run(data, "-f", w)[:5], run(data, "--typos", "-f", w)[:5]) for w in whole]
+    print(f"a word typed right: same first line {sum(a[:1] == b[:1] for a, b in pairs)}, same first five "
+          f"{sum(a == b for a, b in pairs)} of {len(whole)}")
+    short = []
+    parted = [(line, p) for line in lines if len(p := [x for x in re.findall(r"[a-z]+", line.lower()) if len(x) >= 3]) >= 3]
+    while parted and len(short) < 300:
+        line, parts = r.choice(parted)
+        q = "".join(parts[i][:r.choice([2, 3])] for i in sorted(r.sample(range(len(parts)), 3)))
+        short.append((q, line))
+    for flags in [[], ["--typos"]]:
+        places = [(out.index(line) if line in out else 5) for q, line in short for out in [run(data, *flags, "-f", q)[:5]]]
+        print(f"an abbreviation of a line, {' '.join(flags) or 'without the flag':16}: it comes first {sum(p == 0 for p in places)}, "
+              f"in the first five {sum(p < 5 for p in places)} of {len(short)}")
+    return 0
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--rank"] and len(sys.argv) == 3:
+        sys.exit(rank(sys.argv[2]))
+    sys.exit(check() if len(sys.argv) == 1 else __doc__)

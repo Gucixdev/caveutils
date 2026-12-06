@@ -18,6 +18,7 @@ mod screen;
 mod search;
 mod term;
 mod theme;
+mod typo;
 mod ui;
 mod width;
 mod window;

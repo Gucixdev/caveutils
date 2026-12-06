@@ -49,6 +49,7 @@ for n in 1 3 20000; do
 done
 echo "header lines and accepted fields: $checked like the original"
 fzf/difftest
+fzf/typocheck
 if command -v "${FEET:-feet}" > /dev/null; then
 	fzf/uitest
 else

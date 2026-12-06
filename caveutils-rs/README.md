@@ -14,6 +14,7 @@ cargo build --release          # target/release/fzf
 fzf/test                       # unit tests, the suite of the C version, random comparison with the C and Go fzf,
                                # and with feet installed the screen comparison
 fzf/uitest                     # the interface and the original given the same keys: same cells, cursor and output
+fzf/typocheck                  # --typos against the same worked out the slow way; --rank LIST measures the order
 fzf/bench                      # time against both, filter mode
 fzf/latency                    # the interface: time to the first picture and from each key to the next one
 lean4/run                      # proofs about the search, and the program held to their model (lean4/README.md)
@@ -41,6 +42,26 @@ and 223-256 MB. Keys over 250,000 long log lines are the close case: some of the
 
 Also not ported: regular expression delimiters (`-d '[:/]'`) and `--with-nth` templates; both are refused with a
 message.
+
+### --typos, which fzf does not have
+
+```sh
+fd . | target/release/fzf --typos          # or FZF_DEFAULT_OPTS=--typos
+```
+
+A word of 5 characters or more is also found where a piece of the line differs from it by one mistake (a character
+wrong, missing, added, or two swapped), a word of 9 or more by two. Each line is ranked by the better of the two
+readings, so `laucnher` brings up `launcher`. Shorter words and words written with `'`, `^`, `$` or `!` mean what they
+say. Without the flag nothing changes. While typing, a longer query is searched in all lines again, not only in what
+the shorter one found, because it may match more.
+
+On a list of 4,287 file paths, with a word taken from them typed with one random mistake (400 words), a line holding
+the word was in the first five in 96 % of the tries, 39 % without the flag. Words typed right kept their first line in
+300 of 300 tries and their first five in 266; 300 abbreviations of paths ranked their line as before. Random mistakes
+are not the ones fingers make. In filter mode on 1,000,000 lines the flag added 30-90 ms, still under the original's
+time without it (2026-12-06). `fzf/typocheck --rank LIST` repeats the first figures.
+
+## Differences
 
 Two differences from the C version on purpose, both where it differs from the original fzf: full-width characters are
 folded to ASCII (the C table has the entries but its range check never reaches them), and the exhaustive matcher gives
