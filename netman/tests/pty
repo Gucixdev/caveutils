@@ -28,10 +28,10 @@ has "1 Wi-Fi" "tab bar"; has "4 VPN" "tab bar vpn"; has "Home" "home listed"; ha
 has "saved auto" "home flagged saved+auto"; has "enter connect" "keybar"; has "q quit" "keybar quit"
 # (1) hidden networks: <hidden> + BSSID, never an empty row; escaped control byte; CJK name cut by cells not bytes
 has "<hidden> 11:22:33:00:00:01" "hidden SSID shown as <hidden> + BSSID"
-s=$(snap); if grep -qE '^\*?  *(🔒|🔓)  +(WPA2|OPEN)  ' <<<"$s"; then no "an empty-name row" "$s"; else ok; fi
+s=$(snap); if grep -qE '^\*?  *(\[\*\]|open)  +(WPA2|OPEN)  ' <<<"$s"; then no "an empty-name row" "$s"; else ok; fi
 has 'Bad\x01Name' "control byte in an SSID is escaped, not sent raw"
 # (2) security marking + sort/filter
-has "🔒" "lock glyph for secured"; has "🔓" "open lock for open"; has "802.1X" "802.1X tag"; has "WEP" "WEP tag"; has "OPEN" "OPEN tag"
+has "[*]" "lock tag for secured"; has "open" "open tag for open"; has "802.1X" "802.1X tag"; has "WEP" "WEP tag"; has "OPEN" "OPEN tag"
 keys o; has "only open" "o filters to open networks"; hasnt "Neighbour" "secured networks hidden by the open filter"; has "Guest cafe" "open network kept"
 keys o; has "only secured" "o cycles to only secured"; hasnt "Guest cafe" "open network hidden by the secured filter"; has "Neighbour" "secured kept"
 keys o; has "sort:signal" "all again"; has "Guest cafe" "all networks back"

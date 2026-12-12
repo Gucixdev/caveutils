@@ -309,7 +309,7 @@ void nm_theme_make(nm_theme *t, int unicode, const char *name)
 		static const char *bx[6] = { "\xe2\x94\x8c", "\xe2\x94\x90", "\xe2\x94\x94", "\xe2\x94\x98", "\xe2\x94\x80", "\xe2\x94\x82" };
 		memcpy(t->spin, sp, sizeof sp); t->nspin = 10; memcpy(t->bx, bx, sizeof bx);
 		t->track = "\xe2\x94\x82"; t->thumb = "\xe2\x96\x88";
-		t->lock_s = "\xf0\x9f\x94\x92"; t->lock_o = "\xf0\x9f\x94\x93";
+		t->lock_s = "[*]"; t->lock_o = "open";   /* text, not the emoji U+1F512: many terminal fonts have no glyph for it and the column stayed blank */
 		t->ell = "\xe2\x80\xa6"; t->up = "\xe2\x86\x91"; t->down = "\xe2\x86\x93"; t->flat = "\xe2\x86\x92";
 	} else {
 		static const char *sp[10] = { "|", "/", "-", "\\", "|", "/", "-", "\\", "|", "/" };
