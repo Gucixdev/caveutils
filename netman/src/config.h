@@ -101,7 +101,8 @@
 	X(TUN_IP, "tunnel", "ip_bin", "cmd", "", "Absolute path of ip (iproute2), used for L2TPv3 only; the other kinds use netlink. Empty = from PATH.") \
 	X(TUI_THEME, "tui", "theme", "enum:default|mono|light", "default", "TUI colours.") \
 	X(TUI_UNICODE, "tui", "unicode", "enum:auto|yes|no", "auto", "Box drawing and glyphs. auto = by locale; no = plain ASCII.") \
-	X(TUI_START_TAB, "tui", "start_tab", "enum:first|wifi|ethernet|bluetooth|vpn|links|tor|access|bond|tunnel|settings", "first", "The tab the TUI opens on. first = the first tab that is enabled; a tab whose module is off falls back to first.") \
+	X(TUI_DASHBOARD, "tui", "dashboard", "bool", "yes", "The Dashboard tab, first in the TUI: Wi-Fi, Ethernet rx/tx, Bluetooth, VPN, Tor and the nearest expiries on one read-only panel. no = no Dashboard, the TUI opens on the first module tab.") \
+	X(TUI_START_TAB, "tui", "start_tab", "enum:first|dashboard|wifi|ethernet|bluetooth|vpn|links|tor|access|bond|tunnel|settings", "first", "The tab the TUI opens on. first = the first tab that is enabled; a tab whose module is off falls back to first.") \
 	X(TUI_REFRESH_MS, "tui", "refresh_ms", "int:500:60000", "2000", "How often the TUI re-reads the current tab (ms). Change it live with + and - in the TUI; Wi-Fi asks the radio for a real scan every wifi.scan_s seconds.") \
 	X(PRIV_SUDO, "privileges", "sudo", "enum:auto|never|always", "auto", "When netman re-runs itself through sudo: auto = only when the command needs root, never, always.")
 

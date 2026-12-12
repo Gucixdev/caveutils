@@ -15,8 +15,8 @@ chmod 755 "$work"; mkdir -p "$work/ssh" "$work/mesh" "$work/tun"
 printf 'host = example.org\nuser = me\nport = 2222\n' >"$work/ssh/web.ssh"
 printf 'kind = gre\nlocal = 192.0.2.1\nremote = 192.0.2.2\n' >"$work/tun/g1.tun"
 printf 'kind = batman\nifaces = eth9\n' >"$work/mesh/lab.mesh"
-printf '[privileges]\nsudo = never\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = yes\n[ssh]\nenabled = yes\ndir = %s/ssh\nstate_dir = %s/st\n[mesh]\nenabled = yes\ndir = %s/mesh\n[bonding]\nenabled = yes\n[tunnel]\nenabled = yes\ndir = %s/tun\n[keys]\nenabled = no\n[licence]\nenabled = no\n' "$work" "$work" "$work" "$work" >"$work/c.conf"
-printf '[privileges]\nsudo = never\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = yes\n[keys]\nenabled = no\n[licence]\nenabled = no\n' >"$work/off.conf"
+printf '[privileges]\nsudo = never\n[tui]\ndashboard = no\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = yes\n[ssh]\nenabled = yes\ndir = %s/ssh\nstate_dir = %s/st\n[mesh]\nenabled = yes\ndir = %s/mesh\n[bonding]\nenabled = yes\n[tunnel]\nenabled = yes\ndir = %s/tun\n[keys]\nenabled = no\n[licence]\nenabled = no\n' "$work" "$work" "$work" "$work" >"$work/c.conf"
+printf '[privileges]\nsudo = never\n[tui]\ndashboard = no\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = yes\n[keys]\nenabled = no\n[licence]\nenabled = no\n' >"$work/off.conf"
 T="tmux -L nmmods"
 pass=0 fail=0
 ok() { pass=$((pass + 1)); }

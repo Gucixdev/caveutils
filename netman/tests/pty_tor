@@ -13,8 +13,8 @@ work=$(mktemp -d); trap 'tmux -L nmtor kill-server 2>/dev/null; rm -rf "$work"' 
 ../tools/cc -o "$work/nm" || exit 1
 mkdir -p "$work/conf" "$work/vpn"; chmod 755 "$work"
 for f in swanctl.conf nm-l2tp.nmconnection nm-openconnect.nmconnection client.ovpn wg-quick.conf; do NETMAN_VPN_CONF_DIR="$work/vpn" "$work/nm" vpn import "vpn_samples/$f" >/dev/null 2>&1; done
-printf '[privileges]\nsudo = never\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[net]\nenabled = no\n[tor]\nenabled = yes\nprofile = %s/tor.conf\n' "$work" >"$work/c.conf"
-printf '[privileges]\nsudo = never\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = yes\n' >"$work/off.conf"
+printf '[privileges]\nsudo = never\n[tui]\ndashboard = no\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[net]\nenabled = no\n[tor]\nenabled = yes\nprofile = %s/tor.conf\n' "$work" >"$work/c.conf"
+printf '[privileges]\nsudo = never\n[tui]\ndashboard = no\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = yes\n' >"$work/off.conf"
 printf 'exit de 1\n' >"$work/tor.conf"
 T="tmux -L nmtor"
 pass=0 fail=0

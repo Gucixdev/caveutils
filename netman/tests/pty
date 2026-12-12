@@ -6,7 +6,7 @@ set -u
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 work=$(mktemp -d); trap 'tmux -L nmtest kill-server 2>/dev/null; rm -rf "$work"' EXIT
 cc -std=gnu11 -O2 -I../src/mods -o "$work/fakes" fakes.c && ../tools/cc -o "$work/nm" || exit 1
-printf "[privileges]\nsudo = never\n" >"$work/c.conf"
+printf "[privileges]\nsudo = never\n[tui]\ndashboard = no\n" >"$work/c.conf"
 T="tmux -L nmtest"
 pass=0 fail=0
 ok() { pass=$((pass + 1)); }
@@ -101,7 +101,7 @@ EXTRA="FAKES_WPA=1 NETMAN_WIFI_BACKEND=wpa" start 100 26
 has "1 Wi-Fi" "wpa: tabs"; has "<hidden>" "wpa: hidden row"; has "Home" "wpa: Home"; keys i; has "bssid" "wpa: bssid in the details"; keys Escape; keys q
 
 # --- header row + the I "all info" view on every tab, at three sizes: nothing wider than the window, still alive
-printf '[privileges]\nsudo = never\n' >"$work/c.conf"
+printf '[privileges]\nsudo = never\n[tui]\ndashboard = no\n' >"$work/c.conf"
 for size in "100 26" "80 24" "40 12"; do
 	set -- $size
 	start "$1" "$2"
@@ -122,8 +122,21 @@ has "wifi: " "header row keeps the wifi status"; keys I; has "access points" "wi
 keys I; keys 3; keys I; has "adapter" "bt all-info: adapter block"; keys I; keys q
 
 # --- disabled modules hide their tabs
-printf '[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[privileges]\nsudo = never\n' >"$work/c.conf"
+printf '[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[privileges]\nsudo = never\n[tui]\ndashboard = no\n' >"$work/c.conf"
 start 100 26
 has "1 Wi-Fi" "tabs: wifi stays"; hasnt "Bluetooth" "disabled bluetooth: tab hidden"; hasnt "VPN" "disabled vpn: tab hidden"; keys q
+# --- the Dashboard: first tab, every module on one read-only panel, enter opens the tab of a line
+printf '[privileges]\nsudo = never\n' >"$work/c.conf"
+EXTRA="" start 100 26
+has "1 Dashboard" "dashboard: first tab"; has "2 Wi-Fi" "dashboard: Wi-Fi moves to 2"; has "overview" "dashboard: its own header row"
+has "networks in range" "dashboard: wifi summary"; has "rx" "dashboard: ethernet rx/tx"; has "adapter on  2 paired  1 connected" "dashboard: bluetooth adapter"; has "Headphones  bat 80%" "dashboard: connected device with battery"
+has "VPN" "dashboard: vpn section"; has "enter open tab" "dashboard: key bar"
+keys j; keys Enter; has "sec  network" "dashboard: enter opens the tab of the line (Wi-Fi)"; keys 1; has "overview" "dashboard: 1 is back on the panel"
+keys i; hasnt "details" "dashboard: i has no popup"; keys q
+printf '[privileges]\nsudo = never\n[tui]\nstart_tab = wifi\n' >"$work/c.conf"
+start 100 26
+has "sec  network" "start_tab = wifi skips the dashboard"; has "1 Dashboard" "the dashboard tab is still there"; keys q
+start 40 12
+keys 1; has "1 Dash" "dashboard: short name at 40x12"; $T list-sessions >/dev/null 2>&1 && ok || no "TUI died on the dashboard at 40x12"; keys q
 echo "pty: $pass ok, $fail failed"
 [ "$fail" -eq 0 ]

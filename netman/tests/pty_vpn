@@ -19,7 +19,7 @@ chmod 755 "$work"
 key() { head -c32 /dev/urandom | base64; }
 mkwg() { printf '[Interface]\nPrivateKey = %s\nAddress = 10.9.0.2/32\n\n[Peer]\nPublicKey = %s\nEndpoint = 127.0.0.1:51820\nAllowedIPs = 10.9.0.0/24\nPersistentKeepalive = 25\n' "$(key)" "$(key)" >"$1"; chmod 600 "$1"; }
 mkwg "$work/conf/wgtest.conf"
-printf '[privileges]\nsudo = never\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n' >"$work/c.conf"
+printf '[privileges]\nsudo = never\n[tui]\ndashboard = no\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n' >"$work/c.conf"
 T="tmux -L nmvpn"
 pass=0 fail=0
 ok() { pass=$((pass + 1)); }

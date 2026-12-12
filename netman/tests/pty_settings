@@ -14,7 +14,7 @@ work=$(mktemp -d); trap 'tmux -L nmset kill-server 2>/dev/null; rm -rf "$work"' 
 ../tools/cc -Wno-format-truncation -o "$work/nm" || exit 1
 chmod 755 "$work"
 conf="$work/c.conf"
-fresh() { printf '[privileges]\nsudo = never\n# keep this comment\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = yes\n[keys]\nenabled = no\n[licence]\nenabled = no\n' >"$conf"; }
+fresh() { printf '[privileges]\nsudo = never\n[tui]\ndashboard = no\n# keep this comment\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = yes\n[keys]\nenabled = no\n[licence]\nenabled = no\n' >"$conf"; }
 T="tmux -L nmset"
 pass=0 fail=0
 ok() { pass=$((pass + 1)); }

@@ -62,6 +62,9 @@ static const char *const nc_tui_help[] = {
 	"  and the network score 0-100 with its reasons (rtt, loss, dBm). The score is measured in the background",
 	"  (3 pings to the gateway); \"ping n/a\" = the kernel does not allow unprivileged ICMP. A field the system",
 	"  does not report is shown as -. On a narrow terminal the lowest-priority fields are dropped.",
+	"DASHBOARD",
+	"  the first tab: Wi-Fi, Ethernet (rx/tx), Bluetooth, VPN, Tor and the nearest expiries on one read-only panel;",
+	"  j k scroll, enter opens the tab of the selected line. tui.dashboard = no hides it",
 };
 #define NC_NTUIHELP ((int)(sizeof nc_tui_help / sizeof *nc_tui_help))
 

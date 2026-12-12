@@ -24,12 +24,14 @@
 #define NM_MAXVPN 32
 #define NM_MAXDL 120
 #define NM_MAXENT 96
+#define NM_MAXDASH 48
 
 typedef struct { char name[96], sec[8], bssid[18], band[4]; int dbm, pct, chan, nbss, hidden, connected, known, autoc; } nm_net;   /* autoc: -1 unknown, 0 off, 1 on; dbm 0 = unknown */
 typedef struct { char addr[18], alias[64]; int c, p, t, dbm, bat; } nm_dev;                                                      /* dbm 0 = no reading; bat -1 = no battery reading */
 typedef struct { int ok, powered, disc, paired, conn, known; } nm_btstat;                                                        /* ok 0 = not read yet */
 typedef struct { netman_if f; netman_ifstat st; int hasst; } nm_if;
 typedef struct { char name[48], kind[16], state[12], ep[80]; int up, active; long long hs, rx, tx; } nm_vpn;   /* up: state "up"; active: up or connecting; hs seconds since the handshake, -1 unknown; rx/tx -1 unknown */
+typedef struct { char text[200]; int lvl, tab, head; } nm_dline;   /* Dashboard line: lvl 0 plain, 1 warn, 2 bad, 3 dim; tab = the tab Enter opens (-1 none); head = section title */
 typedef struct { char kind[8], name[48], state[12], detail[132], prof[16]; int lvl; } nm_ent;   /* Links row: lvl 0 ok, 1 attention, 2 bad; prof = saved .ent profile it came from or "" */
 typedef struct { char host[64], iface[16], gw[40], ip[64], ipkind[8], dns[96], word[64]; int score, ncheck; } nm_hdr;   /* the one-line header: score -1 = not measured yet */
 typedef struct { char key[96]; time_t first, last; } nm_seen;                                                          /* when this session first / last saw a Wi-Fi network */
@@ -47,7 +49,7 @@ typedef struct {
 
 typedef struct { char key[96]; signed char v[8]; int n; } nm_hist;   /* last signal readings of one network */
 
-enum { NM_WIFI, NM_ETH, NM_BT, NM_VPN, NM_ENT, NM_TOR, NM_ACC, NM_BOND, NM_TUN, NM_SET, NM_NTAB };   /* NM_SET (Settings) is always the last tab */
+enum { NM_DASH, NM_WIFI, NM_ETH, NM_BT, NM_VPN, NM_ENT, NM_TOR, NM_ACC, NM_BOND, NM_TUN, NM_SET, NM_NTAB };   /* NM_SET (Settings) is always the last tab */
 enum { NM_NORMAL, NM_FILTER, NM_PROMPT, NM_CONFIRM, NM_HELP, NM_WPS, NM_INFO };
 enum { NM_K_UP = 0x101, NM_K_DOWN, NM_K_RIGHT, NM_K_LEFT, NM_K_BTAB, NM_K_PGUP, NM_K_PGDN, NM_K_HOME, NM_K_END, NM_K_TAB = 9, NM_K_ENTER = 13, NM_K_ESC = 27, NM_K_BS = 127 };
 enum { NM_SORT_SIGNAL, NM_SORT_NAME, NM_SORT_SECURED, NM_SORT_OPEN, NM_NSORT };
@@ -58,6 +60,7 @@ typedef struct {
 	nm_dev devs[NM_MAXDEV]; int ndevs; nm_btstat bts;
 	nm_if ifs[NETMAN_MAXIF]; int nifs; netman_metrics met;
 	nm_ent ents[NM_MAXENT]; int nent;
+	nm_dline dash[NM_MAXDASH]; int ndash, dashing;   /* dashing: the Dashboard is reading the other tabs' sources, the frame still shows the Dashboard */
 	nm_vpn vpns[NM_MAXVPN]; int nvpn, ks;   /* ks: kill switch table loaded 1, absent 0, cannot tell -1 */
 	nm_hdr hdr;
 	int big, bigoff, bigdirty, bigtab; char bigkey[112];   /* I: the "all info" view replaces the list; scroll offset; what it was built for */
@@ -349,6 +352,7 @@ void nm_ui_init(nm_ui *u, int w, int h)
 	u->w = w < 20 ? 20 : w;
 	u->h = h < 6 ? 6 : h;
 	for (int i = 0; i < NM_NTAB; i++) u->en[i] = 1;
+	u->en[NM_DASH] = 0; u->tab = NM_WIFI;
 	u->en[NM_ENT] = 0; u->en[NM_TOR] = 0; u->en[NM_ACC] = 0; u->en[NM_BOND] = 0; u->en[NM_TUN] = 0;                      /* the Links tab exists only while one of the link modules is enabled (nc_tui) */
 	u->rssi_good = -55; u->rssi_ok = -65; u->rssi_weak = -75;
 	u->hdr.score = -1; u->ks = -1;
@@ -382,10 +386,11 @@ static int nm__net_cmp(const nm_ui *u, const nm_net *a, const nm_net *b)
 
 int nm_ui_visible(const nm_ui *u, int *idx, int max)   /* rows of the current tab that pass the filter, in display order */
 {
-	int n = 0, total = u->tab == NM_WIFI ? u->nnets : u->tab == NM_BT ? u->ndevs : u->tab == NM_ETH ? u->nifs : u->tab == NM_VPN ? u->nvpn : nm__entlike(u) ? u->nent : 0;
+	int n = 0, total = u->tab == NM_DASH ? u->ndash : u->tab == NM_WIFI ? u->nnets : u->tab == NM_BT ? u->ndevs : u->tab == NM_ETH ? u->nifs : u->tab == NM_VPN ? u->nvpn : nm__entlike(u) ? u->nent : 0;
 	for (int i = 0; i < total && n < max; i++) {
 		const char *a, *b = "";
-		if (u->tab == NM_WIFI) {
+		if (u->tab == NM_DASH) a = u->dash[i].text;
+		else if (u->tab == NM_WIFI) {
 			const nm_net *e = &u->nets[i];
 			if (u->secf == 1 && !nm__net_open(e)) continue;
 			if (u->secf == 2 && nm__net_open(e)) continue;
@@ -455,7 +460,7 @@ static int nm__tabs(const nm_ui *u, int *out) { int n = 0; for (int i = 0; i < N
 
 static const char *nm__tabname(int i, int shortn)
 {
-	static const char *full[] = { "Wi-Fi", "Ethernet/IP", "Bluetooth", "VPN", "Links", "Tor", "Access", "Bond", "Tunnel", "Settings" }, *sh[] = { "Wi-Fi", "Eth", "BT", "VPN", "Link", "Tor", "Acc", "Bond", "Tun", "Set" };
+	static const char *full[] = { "Dashboard", "Wi-Fi", "Ethernet/IP", "Bluetooth", "VPN", "Links", "Tor", "Access", "Bond", "Tunnel", "Settings" }, *sh[] = { "Dash", "Wi-Fi", "Eth", "BT", "VPN", "Link", "Tor", "Acc", "Bond", "Tun", "Set" };
 	return shortn ? sh[i] : full[i];
 }
 
@@ -473,8 +478,9 @@ static void nm__keybar(const nm_ui *u, const nm_theme *t, nm__Row *r)
 	static const nm__Key eth[] = { { "i", "info" }, { "I", "all" }, { "/", "filter" } };
 	static const nm__Key vpn[] = { { "enter", "up/down" }, { "K", "killsw" }, { "i", "info" }, { "I", "all" }, { "/", "filter" } };
 	static const nm__Key ent[] = { { "i", "info" }, { "I", "all" }, { "/", "filter" } };
-	const nm__Key *k = u->tab == NM_WIFI ? wifi : u->tab == NM_BT ? bt : u->tab == NM_ETH ? eth : nm__entlike(u) ? ent : vpn;
-	int n = u->tab == NM_WIFI ? 11 : u->tab == NM_BT ? 9 : u->tab == NM_ETH ? 3 : nm__entlike(u) ? 3 : 5, fixed = 28;
+	static const nm__Key dash[] = { { "enter", "open tab" } };
+	const nm__Key *k = u->tab == NM_DASH ? dash : u->tab == NM_WIFI ? wifi : u->tab == NM_BT ? bt : u->tab == NM_ETH ? eth : nm__entlike(u) ? ent : vpn;
+	int n = u->tab == NM_DASH ? 1 : u->tab == NM_WIFI ? 11 : u->tab == NM_BT ? 9 : u->tab == NM_ETH ? 3 : nm__entlike(u) ? 3 : 5, fixed = 28;
 	if (u->mode == NM_HELP || u->mode == NM_INFO) { nm__kb(r, t, "j/k", "scroll"); nm__kb(r, t, "esc", "close"); return; }
 	if (u->mode == NM_PROMPT) { nm__kb(r, t, "enter", "ok"); if (u->masked) nm__kb(r, t, "tab", "show/hide"); nm__kb(r, t, "esc", "cancel"); return; }
 	if (u->mode == NM_CONFIRM) { nm__kb(r, t, "y", "yes"); nm__kb(r, t, "n", "no"); return; }
@@ -734,7 +740,7 @@ void nm_ui_render(const nm_ui *u, const nm_theme *t, FILE *o)
 	{
 		char f[140] = "";
 		static const char *sn[] = { "signal", "name", "secured first", "open first" }, *sf[] = { "", " only open", " only secured" };
-		const char *hd = u->tab == NM_WIFI ? (w >= 56 ? "   sec  network" : "   sec  network") : u->tab == NM_BT ? " cpt  address            name"
+		const char *hd = u->tab == NM_DASH ? " overview  (enter opens the tab of the line)" : u->tab == NM_WIFI ? (w >= 56 ? "   sec  network" : "   sec  network") : u->tab == NM_BT ? " cpt  address            name"
 		               : u->tab == NM_ETH ? " iface        state  speed    rx/s     tx/s  address / gateway" : nm__entlike(u) ? " kind    name               state     detail" : w >= 70 ? " profile              type      state     endpoint               handshake / transfer" : " profile       type      state";
 		if (u->tab == NM_WIFI) snprintf(f, sizeof f, " sort:%s%s%s%s ", sn[u->sortm], sf[u->secf], u->filter[0] ? " /" : "", u->filter);
 		else if (u->filter[0] || u->mode == NM_FILTER) snprintf(f, sizeof f, " /%s ", u->filter);
@@ -767,7 +773,14 @@ void nm_ui_render(const nm_ui *u, const nm_theme *t, FILE *o)
 			if (i == 0) nm__row_add(&r, "  every module is switched off in the config (netman config show)", -1);
 		} else if (k < n) {
 			if (selected) nm__row_raw(&r, t->sel);
-			if (u->tab == NM_WIFI) nm__wifi_row(u, t, &r, &u->nets[idx[k]], selected, lw);
+			if (u->tab == NM_DASH) {
+				const nm_dline *e = &u->dash[idx[k]];
+				char fb[220];
+				if (!selected) nm__row_raw(&r, e->head ? t->title : e->lvl == 2 ? t->err : e->lvl == 1 ? t->warn : e->lvl == 3 ? t->dim : "");
+				nm__fit(fb, sizeof fb, e->text, lw - 2, t->ell);
+				nm__row_fmt(&r, -1, " %s", fb);
+			}
+			else if (u->tab == NM_WIFI) nm__wifi_row(u, t, &r, &u->nets[idx[k]], selected, lw);
 			else if (u->tab == NM_BT) {
 				const nm_dev *e = &u->devs[idx[k]];
 				char nm[100], rs[24] = "";
@@ -1289,7 +1302,7 @@ static void nm__keep_sel(nm_ui *u, const char *keep)
 	int idx[NM_MAXNET], n = nm_ui_visible(u, idx, NM_MAXNET);
 	if (keep && *keep)
 		for (int i = 0; i < n; i++) {
-			const char *nm = u->tab == NM_WIFI ? nm__hkey(&u->nets[idx[i]]) : u->tab == NM_BT ? u->devs[idx[i]].addr : u->tab == NM_ETH ? u->ifs[idx[i]].f.name : nm__entlike(u) ? u->ents[idx[i]].name : u->vpns[idx[i]].name;
+			const char *nm = u->tab == NM_DASH ? u->dash[idx[i]].text : u->tab == NM_WIFI ? nm__hkey(&u->nets[idx[i]]) : u->tab == NM_BT ? u->devs[idx[i]].addr : u->tab == NM_ETH ? u->ifs[idx[i]].f.name : nm__entlike(u) ? u->ents[idx[i]].name : u->vpns[idx[i]].name;
 			if (!strcmp(nm, keep)) { u->sel[u->tab] = i; break; }
 		}
 	nm__clamp(u);
@@ -1299,7 +1312,7 @@ static void nm__keyof(const nm_ui *u, char *keep, size_t n)
 {
 	int idx[NM_MAXNET], c = nm_ui_visible(u, idx, NM_MAXNET), s = u->sel[u->tab];
 	keep[0] = 0;
-	if (s < c) nm__copy(keep, n, u->tab == NM_WIFI ? nm__hkey(&u->nets[idx[s]]) : u->tab == NM_BT ? u->devs[idx[s]].addr : u->tab == NM_ETH ? u->ifs[idx[s]].f.name : nm__entlike(u) ? u->ents[idx[s]].name : u->vpns[idx[s]].name);
+	if (s < c) nm__copy(keep, n, u->tab == NM_DASH ? u->dash[idx[s]].text : u->tab == NM_WIFI ? nm__hkey(&u->nets[idx[s]]) : u->tab == NM_BT ? u->devs[idx[s]].addr : u->tab == NM_ETH ? u->ifs[idx[s]].f.name : nm__entlike(u) ? u->ents[idx[s]].name : u->vpns[idx[s]].name);
 }
 
 static int nm__scan_req;   /* set by the auto-refresh when an active Wi-Fi scan is due (every wifi.scan_s seconds); everything else reads cached scan results */
@@ -1307,10 +1320,13 @@ static int nm__scan_req;   /* set by the auto-refresh when an active Wi-Fi scan 
 static void nm__seen_note(nm_ui *u);
 static void nm__roam_note(nm_ui *u, const char *ssid, const char *bssid);
 
+static void nm__dash_refresh(nm_ui *u);
+
 void nm_refresh(nm_ui *u)
 {
 	char keep[100];
 	if (u->tab == NM_SET) return;
+	if (u->tab == NM_DASH) { nm__dash_refresh(u); return; }
 	nm__keyof(u, keep, sizeof keep);
 	if (u->tab == NM_WIFI) {
 		nm_net known[NM_MAXNET];
@@ -1353,6 +1369,149 @@ void nm_refresh(nm_ui *u)
 	if (u->tab == NM_WIFI || u->tab == NM_BT) nm__refresh_status(u);
 	u->loaded[u->tab] = 1;
 	nm__keep_sel(u, keep);
+}
+
+/* ---- Dashboard: one read-only panel built from the same sources the other tabs read ---- */
+
+static void nm__dash_add(nm_ui *u, int tab, int head, int lvl, const char *fmt, ...)
+{
+	va_list ap;
+	nm_dline *d;
+	if (u->ndash >= NM_MAXDASH) return;
+	d = &u->dash[u->ndash++];
+	d->tab = tab; d->head = head; d->lvl = lvl;
+	va_start(ap, fmt);
+	vsnprintf(d->text, sizeof d->text, fmt, ap);
+	va_end(ap);
+}
+
+typedef struct { char name[64]; long days; int lvl; } nm__Exp;
+static int nm__exp_cmp(const void *a, const void *b) { long x = ((const nm__Exp *)a)->days, y = ((const nm__Exp *)b)->days; return x < y ? -1 : x > y; }
+
+/* "in 12 days", "today", "3 days ago" */
+static void nm__days_text(char *out, size_t n, long d)
+{
+	if (d < 0) snprintf(out, n, "expired %ld day%s ago", -d, d == -1 ? "" : "s");
+	else if (d == 0) snprintf(out, n, "less than a day left");
+	else snprintf(out, n, "in %ld day%s", d, d == 1 ? "" : "s");
+}
+
+/* the nearest expiries of the licences and keys: the three soonest, expired ones first */
+static void nm__dash_expiries(nm_ui *u)
+{
+	static nm__Exp ex[160];
+	static netman_lic lic[32];
+	static netman_kexp kx[128];
+	int n = 0, tab = u->en[NM_ACC] ? NM_ACC : -1, shown;
+	time_t now = time(NULL);
+	if (!nc_enabled("licence") && !nc_enabled("keys")) return;
+	if (nc_enabled("licence")) {
+		int nl = netman_lic_list(lic, 32);
+		for (int i = 0; i < nl && n < 160; i++) {
+			if (lic[i].days == 99999 || !lic[i].expires) continue;
+			snprintf(ex[n].name, sizeof ex[n].name, "licence %s", lic[i].name);
+			ex[n].days = lic[i].days; ex[n].lvl = lic[i].state == 2 ? 2 : lic[i].state == 1 ? 1 : 0;
+			n++;
+		}
+	}
+	if (nc_enabled("keys")) {
+		int nk = netman_keys_list(kx, 128);
+		for (int i = 0; i < nk && n < 160; i++) {
+			long diff;
+			if (!kx[i].expires) continue;
+			diff = (long)(kx[i].expires - now);
+			snprintf(ex[n].name, sizeof ex[n].name, "%s %s", kx[i].kind, kx[i].name);
+			ex[n].days = diff >= 0 ? diff / 86400 : -((-diff + 86399) / 86400);
+			ex[n].lvl = kx[i].state == 2 ? 2 : kx[i].state == 1 ? 1 : 0;
+			n++;
+		}
+	}
+	nm__dash_add(u, tab, 1, 0, "Expiries");
+	if (!n) { nm__dash_add(u, tab, 0, 3, "  nothing here expires"); return; }
+	qsort(ex, (size_t)n, sizeof ex[0], nm__exp_cmp);
+	shown = n < 3 ? n : 3;
+	for (int i = 0; i < shown; i++) {
+		char when[48], nm[40];
+		nm__days_text(when, sizeof when, ex[i].days);
+		nm__fit(nm, sizeof nm, ex[i].name, 28, "...");
+		nm__dash_add(u, tab, 0, ex[i].lvl, "  %-28s %s", nm, when);
+	}
+	if (n > shown) nm__dash_add(u, tab, 0, 3, "  and %d more", n - shown);
+}
+
+static void nm__dash_refresh(nm_ui *u)
+{
+	static const int src[] = { NM_WIFI, NM_ETH, NM_BT, NM_VPN, NM_TOR };
+	char msg[sizeof u->msg];
+	int sel = u->sel[NM_DASH];
+	memcpy(msg, u->msg, sizeof msg);
+	u->ndash = 0;
+	u->dashing = 1;
+	for (unsigned k = 0; k < sizeof src / sizeof *src; k++) {
+		int s = src[k];
+		if (!u->en[s]) continue;
+		u->tab = s;   /* the source tabs' own refresh does the reading; u->dashing keeps the frame on the Dashboard meanwhile */
+		nm_refresh(u);
+		u->tab = NM_DASH;
+		if (s == NM_WIFI) {
+			const nm_net *cn = NULL;
+			int saved = 0;
+			for (int i = 0; i < u->nnets; i++) { if (u->nets[i].connected && !cn) cn = &u->nets[i]; if (u->nets[i].known) saved++; }
+			nm__dash_add(u, NM_WIFI, 1, 0, "Wi-Fi");
+			if (cn) nm__dash_add(u, NM_WIFI, 0, 0, "  connected to %s  %d dBm  %d%%  %s", nm__net_label(cn), cn->dbm, cn->pct < 0 ? 0 : cn->pct, cn->sec[0] ? cn->sec : "?");
+			else nm__dash_add(u, NM_WIFI, 0, 1, "  not connected%s%s", u->swifi[0] && strcmp(u->swifi, "disconnected") ? "  " : "", strcmp(u->swifi, "disconnected") ? u->swifi : "");
+			nm__dash_add(u, NM_WIFI, 0, 3, "  %d network%s in range, %d saved", u->nnets, u->nnets == 1 ? "" : "s", saved);
+		} else if (s == NM_ETH) {
+			int shown = 0;
+			nm__dash_add(u, NM_ETH, 1, 0, "Ethernet/IP");
+			for (int i = 0; i < u->nifs && shown < 6; i++) {
+				const nm_if *e = &u->ifs[i];
+				char rx[24] = "-", tx[24] = "-", ad[100] = "";
+				if (!e->f.up) continue;
+				if (e->hasst) { netman_metrics_fmt_rate(rx, sizeof rx, e->st.rx_bps); netman_metrics_fmt_rate(tx, sizeof tx, e->st.tx_bps); }
+				for (int a = 0; a < e->f.naddr && !ad[0]; a++) if (!strchr(e->f.addr[a], ':')) snprintf(ad, sizeof ad, "%s", e->f.addr[a]);
+				if (!ad[0] && e->f.naddr) snprintf(ad, sizeof ad, "%s", e->f.addr[0]);
+				nm__dash_add(u, NM_ETH, 0, e->f.carrier ? 0 : 1, "  %-12.12s %-6s rx %8s  tx %8s  %s%s", e->f.name, e->f.carrier ? "up" : "nolink", rx, tx, ad, !strcmp(e->f.name, u->hdr.iface) ? "  (default route)" : "");
+				shown++;
+			}
+			if (!shown) nm__dash_add(u, NM_ETH, 0, 1, "  no interface is up");
+		} else if (s == NM_BT) {
+			nm__dash_add(u, NM_BT, 1, 0, "Bluetooth");
+			if (u->bts.ok) nm__dash_add(u, NM_BT, 0, u->bts.powered ? 0 : 1, "  adapter %s%s  %d paired  %d connected  %d known", u->bts.powered ? "on" : "off", u->bts.disc ? " scanning" : "", u->bts.paired, u->bts.conn, u->bts.known);
+			else nm__dash_add(u, NM_BT, 0, 1, "  %s", u->sbt[0] ? u->sbt : "no adapter");
+			for (int i = 0, shown = 0; i < u->ndevs && shown < 5; i++) {
+				char bat[24] = "";
+				if (!u->devs[i].c) continue;
+				if (u->devs[i].bat >= 0) snprintf(bat, sizeof bat, "  bat %d%%", u->devs[i].bat);
+				nm__dash_add(u, NM_BT, 0, u->devs[i].bat >= 0 && u->devs[i].bat < 15 ? 1 : 0, "  %s%s", u->devs[i].alias[0] ? u->devs[i].alias : u->devs[i].addr, bat);
+				shown++;
+			}
+		} else if (s == NM_VPN) {
+			int up = 0;
+			nm__dash_add(u, NM_VPN, 1, 0, "VPN");
+			for (int i = 0; i < u->nvpn && up < 4; i++) {
+				char rx[24] = "-", tx[24] = "-";
+				if (!u->vpns[i].up) continue;
+				if (u->vpns[i].rx >= 0) netman_metrics_fmt_bytes(rx, sizeof rx, (uint64_t)u->vpns[i].rx);
+				if (u->vpns[i].tx >= 0) netman_metrics_fmt_bytes(tx, sizeof tx, (uint64_t)u->vpns[i].tx);
+				nm__dash_add(u, NM_VPN, 0, 0, "  %-16.16s %-9s up  rx %s  tx %s", u->vpns[i].name, u->vpns[i].kind, rx, tx);
+				up++;
+			}
+			if (!up) nm__dash_add(u, NM_VPN, 0, 3, "  none connected (%d profile%s)", u->nvpn, u->nvpn == 1 ? "" : "s");
+			if (u->ks == 1) nm__dash_add(u, NM_VPN, 0, 0, "  kill switch on");
+		} else if (s == NM_TOR) {
+			nm__dash_add(u, NM_TOR, 1, 0, "Tor");
+			for (int i = 0; i < u->nent && i < 3; i++) nm__dash_add(u, NM_TOR, 0, u->ents[i].lvl == 2 ? 2 : u->ents[i].lvl == 1 ? 1 : 0, "  %-10.10s %-9s %s", u->ents[i].name, u->ents[i].state, u->ents[i].detail);
+			if (!u->nent) nm__dash_add(u, NM_TOR, 0, 3, "  no status");
+		}
+	}
+	nm__dash_expiries(u);
+	u->dashing = 0;
+	for (int t = NM_ENT; t < NM_SET; t++) u->loaded[t] = 0;   /* the Links, Tor, Access, Bond and Tunnel tabs share one row list; the Tor read above replaced theirs */
+	memcpy(u->msg, msg, sizeof msg);
+	u->sel[NM_DASH] = sel;
+	u->loaded[NM_DASH] = 1;
+	nm__clamp(u);
 }
 
 static const nm_net *nm__cur_net(const nm_ui *u)
@@ -1933,8 +2092,15 @@ static int nm__vpn_up_ks(const char *name)
 	return rc;
 }
 
+static void nm__switch(nm_ui *u, int tab);
+
 static void nm__enter(nm_ui *u)
 {
+	if (u->tab == NM_DASH) {   /* open the tab the selected line belongs to */
+		int idx[NM_MAXNET], n = nm_ui_visible(u, idx, NM_MAXNET), s = u->sel[NM_DASH], t;
+		if (s < n && (t = u->dash[idx[s]].tab) > NM_DASH && u->en[t]) nm__switch(u, t);
+		return;
+	}
 	if (u->tab == NM_WIFI) {
 		const nm_net *e = nm__cur_net(u);
 		if (e) nm__start_connect(u, e);
@@ -2071,8 +2237,8 @@ static void nm__ui_key0(nm_ui *u, int key)
 	case 'G': case NM_K_END: u->sel[u->tab] = 1 << 20; nm__clamp(u); break;
 	case '+': case '=': nm__ivl_step(u, 1); break;
 	case '-': case '_': nm__ivl_step(u, -1); break;
-	case '/': u->mode = NM_FILTER; u->masked = 0; u->inlen = (int)strlen(u->filter); nm__copy(u->in, sizeof u->in, u->filter); break;
-	case 'i': nm_info_open(u); break;
+	case '/': if (u->tab == NM_DASH) break; u->mode = NM_FILTER; u->masked = 0; u->inlen = (int)strlen(u->filter); nm__copy(u->in, sizeof u->in, u->filter); break;
+	case 'i': if (u->tab != NM_DASH) nm_info_open(u); break;
 	case NM_K_ENTER: nm__enter(u); break;
 	default:
 		if (u->tab == NM_WIFI) {
@@ -2159,7 +2325,7 @@ void nm_ui_key(nm_ui *u, int key)
 		return;
 	}
 	if (key == NM_K_MOUSE) return;
-	if (was == NM_NORMAL && key == 'I') { u->big = !u->big; u->bigoff = 0; if (u->big) nm__big_build(u); return; }
+	if (was == NM_NORMAL && key == 'I' && u->tab != NM_DASH) { u->big = !u->big; u->bigoff = 0; if (u->big) nm__big_build(u); return; }
 	if (u->big && was == NM_NORMAL) {
 		int inner = nm__rows(u), max = u->ndl - inner > 0 ? u->ndl - inner : 0;
 		if (key == NM_K_ESC) { u->big = 0; return; }
@@ -2353,7 +2519,7 @@ static void nm__paint(nm_ui *u)
 	FILE *m = open_memstream(&buf, &len);
 	if (!m) return;
 	fputs("\x1b[?25l", m);
-	nm_ui_render(u, &nm__theme, m);
+	{ int tab = u->tab; if (u->dashing) u->tab = NM_DASH; nm_ui_render(u, &nm__theme, m); u->tab = tab; }
 	fclose(m);
 	for (size_t off = 0; off < len;) {
 		ssize_t w = write(1, buf + off, len - off);
@@ -2361,6 +2527,14 @@ static void nm__paint(nm_ui *u)
 		off += (size_t)w;
 	}
 	free(buf);
+}
+
+/* the Dashboard exists while tui.dashboard is on and at least one module tab does */
+static int nm__dash_on(const nm_ui *u)
+{
+	if (!netman_config_bool(&nc_cfg, NC_TUI_DASHBOARD)) return 0;
+	for (int i = NM_WIFI; i < NM_SET; i++) if (u->en[i]) return 1;
+	return 0;
 }
 
 static int nm__utf_on;
@@ -2372,6 +2546,7 @@ static void nm__apply_cfg(nm_ui *u)
 	nc_apply(&nc_cfg);
 	u->en[NM_WIFI] = nc_enabled("wifi"); u->en[NM_ETH] = nc_enabled("net"); u->en[NM_BT] = nc_enabled("bluetooth"); u->en[NM_VPN] = nc_enabled("vpn"); u->en[NM_ENT] = nc_enabled("links");
 	u->en[NM_TOR] = nc_enabled("tor"); u->en[NM_ACC] = nc_enabled("access"); u->en[NM_BOND] = nc_enabled("bonding"); u->en[NM_TUN] = nc_enabled("tunnel");
+	u->en[NM_DASH] = nm__dash_on(u);
 	u->rssi_good = netman_config_int(c, NC_WIFI_RSSI_GOOD); u->rssi_ok = netman_config_int(c, NC_WIFI_RSSI_OK); u->rssi_weak = netman_config_int(c, NC_WIFI_RSSI_WEAK);
 	u->refresh_ms = netman_config_int(c, NC_TUI_REFRESH_MS);
 	{
@@ -2392,6 +2567,11 @@ static void nm__auto_refresh(nm_ui *u)
 	long long now = nm__now_ms();
 	char keep[100], msg[sizeof u->msg];
 	if (u->tab == NM_SET) return;
+	if (u->tab == NM_DASH) {
+		static long long last_dash;
+		if (u->loaded[NM_DASH] && now - last_dash < 5000) return;
+		last_dash = now;
+	}
 	if (!last_scan) last_scan = now;   /* the TUI scanned once on entry */
 	memcpy(msg, u->msg, sizeof msg);   /* a background refresh must not wipe the feedback of the user's last action */
 	if (u->tab == NM_WIFI) {
@@ -2423,11 +2603,12 @@ static int nc_tui(void)
 	nm__utf_on = utf_auto;
 	nm_ui_init(&nm__ui, 80, 24);
 	nm__ui.en[NM_WIFI] = nc_enabled("wifi"); nm__ui.en[NM_ETH] = nc_enabled("net"); nm__ui.en[NM_BT] = nc_enabled("bluetooth"); nm__ui.en[NM_VPN] = nc_enabled("vpn"); nm__ui.en[NM_ENT] = nc_enabled("links"); nm__ui.en[NM_TOR] = nc_enabled("tor"); nm__ui.en[NM_ACC] = nc_enabled("access"); nm__ui.en[NM_BOND] = nc_enabled("bonding"); nm__ui.en[NM_TUN] = nc_enabled("tunnel");
+	nm__ui.en[NM_DASH] = nm__dash_on(&nm__ui);
 	nm__ui.refresh_ms = netman_config_int(&nc_cfg, NC_TUI_REFRESH_MS);
 	nm__ui.rssi_good = netman_config_int(&nc_cfg, NC_WIFI_RSSI_GOOD); nm__ui.rssi_ok = netman_config_int(&nc_cfg, NC_WIFI_RSSI_OK); nm__ui.rssi_weak = netman_config_int(&nc_cfg, NC_WIFI_RSSI_WEAK);
 	for (int i = 0; i < NM_NTAB; i++) if (nm__ui.en[i]) { if (!ntab) nm__ui.tab = i; ntab++; }
 	{   /* tui.start_tab: a named tab that is enabled; anything else stays on the first one */
-		static const char *const nm[] = { "wifi", "ethernet", "bluetooth", "vpn", "links", "tor", "access", "bond", "tunnel", "settings" };
+		static const char *const nm[] = { "dashboard", "wifi", "ethernet", "bluetooth", "vpn", "links", "tor", "access", "bond", "tunnel", "settings" };
 		const char *want = netman_config_str(&nc_cfg, NC_TUI_START_TAB);
 		for (int i = 0; i < NM_NTAB && i < (int)(sizeof nm / sizeof *nm); i++) if (!strcmp(want, nm[i]) && (i == NM_SET || nm__ui.en[i])) { nm__ui.tab = i; if (i == NM_SET) nm__ss_enter(&nm__ui); }
 	}

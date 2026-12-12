@@ -26,8 +26,8 @@ printf 'kind=bond\nname=bondx\nmode=active-backup\nmember=dummy1\n' >"$work/conf
 printf 'kind=ecmp\nname=wan\nuplink=dummy0,192.0.2.1,192.0.2.1,1\nuplink=dummy1,198.51.100.1,198.51.100.1,3\n' >"$work/conf/wan.ent"
 printf 'name=seat\nholder=ACME\nkind=support\nexpires=2099-12-31\nkey=SECRETSECRET\n' >"$work/lic/seat.lic"
 printf 'name=old\nholder=ACME\nkind=seat\nexpires=2020-01-01\n' >"$work/lic/old.lic"
-printf '[privileges]\nsudo = never\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = no\n[bridge]\nenabled = yes\n[vlan]\nenabled = yes\n[route]\nenabled = yes\n[bonding]\nenabled = yes\n[licence]\ndir = %s/lic\n[keys]\nenabled = no\n' "$work" >"$work/c.conf"
-printf '[privileges]\nsudo = never\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = yes\n' >"$work/off.conf"
+printf '[privileges]\nsudo = never\n[tui]\ndashboard = no\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = no\n[bridge]\nenabled = yes\n[vlan]\nenabled = yes\n[route]\nenabled = yes\n[bonding]\nenabled = yes\n[licence]\ndir = %s/lic\n[keys]\nenabled = no\n' "$work" >"$work/c.conf"
+printf '[privileges]\nsudo = never\n[tui]\ndashboard = no\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = yes\n' >"$work/off.conf"
 T="tmux -L nment"
 pass=0 fail=0
 ok() { pass=$((pass + 1)); }

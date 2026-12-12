@@ -194,6 +194,21 @@ int main(void)
 	nm_ui_key(&u, '4'); CHECK(u.tab == NM_WIFI, "4 does nothing when only three are visible"); nm_ui_key(&u, '3'); CHECK(u.tab == NM_SET, "3 = the Settings tab");
 	u.tab = NM_WIFI; u.en[NM_WIFI] = u.en[NM_ETH] = 0; render_text(&u); CHECK(has("Settings"), "all modules off: the Settings tab is still there");
 
+	/* ---- the Dashboard: a panel of lines, Enter opens the tab of the selected one, i / I / filter do nothing there ---- */
+	u = mk(100, 24); u.en[NM_DASH] = 1; u.tab = NM_DASH;
+	u.ndash = 4;
+	u.dash[0] = (nm_dline){ "Wi-Fi", 0, NM_WIFI, 1 }; u.dash[1] = (nm_dline){ "  connected to Home  -52 dBm", 0, NM_WIFI, 0 };
+	u.dash[2] = (nm_dline){ "VPN", 0, NM_VPN, 1 }; u.dash[3] = (nm_dline){ "  nothing expires", 3, -1, 0 };
+	render_text(&u);
+	CHECK(has("1 Dashboard") && has("2 Wi-Fi") && has("overview") && has("connected to Home") && has("enter open tab"), "dashboard frame"); if (!has("connected to Home")) dump();
+	nm_ui_key(&u, 'i'); CHECK(u.mode == NM_NORMAL, "i opens no popup on the dashboard");
+	nm_ui_key(&u, '/'); CHECK(u.mode == NM_NORMAL, "the dashboard has no filter");
+	nm_ui_key(&u, 'I'); CHECK(!u.big, "I opens no all-info view on the dashboard");
+	nm_ui_key(&u, 'j'); nm_ui_key(&u, 'j'); nm_ui_key(&u, 13); CHECK(u.tab == NM_VPN, "enter on a VPN line opens the VPN tab");
+	u.tab = NM_DASH; u.sel[NM_DASH] = 3; nm_ui_key(&u, 13); CHECK(u.tab == NM_DASH, "a line without a tab stays put");
+	nm_ui_key(&u, '1'); CHECK(u.tab == NM_DASH, "1 = the dashboard");
+	u.en[NM_DASH] = 0; u.tab = NM_WIFI; render_text(&u); CHECK(!has("Dashboard") && has("1 Wi-Fi"), "dashboard off: the tab bar starts with Wi-Fi");
+
 	/* ---- ethernet / vpn / bt rows ---- */
 	u = mk(100, 24); u.tab = NM_ETH; u.nifs = 1; strcpy(u.ifs[0].f.name, "enp1s0"); u.ifs[0].f.up = 1; u.ifs[0].f.carrier = 1; u.ifs[0].f.naddr = 1; strcpy(u.ifs[0].f.addr[0], "10.0.0.5/24"); strcpy(u.ifs[0].f.gw4, "10.0.0.1");
 	u.ifs[0].hasst = 1; u.ifs[0].st.speed_mbps = 1000; u.ifs[0].st.rx_bps = 2048; render_text(&u);
