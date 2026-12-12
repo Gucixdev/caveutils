@@ -1302,7 +1302,7 @@ static void nm__keyof(const nm_ui *u, char *keep, size_t n)
 	if (s < c) nm__copy(keep, n, u->tab == NM_WIFI ? nm__hkey(&u->nets[idx[s]]) : u->tab == NM_BT ? u->devs[idx[s]].addr : u->tab == NM_ETH ? u->ifs[idx[s]].f.name : nm__entlike(u) ? u->ents[idx[s]].name : u->vpns[idx[s]].name);
 }
 
-static int nm__scan_req;   /* set by the auto-refresh when an active Wi-Fi scan is due (every 30 s); everything else reads cached scan results */
+static int nm__scan_req;   /* set by the auto-refresh when an active Wi-Fi scan is due (every wifi.scan_s seconds); everything else reads cached scan results */
 
 static void nm__seen_note(nm_ui *u);
 static void nm__roam_note(nm_ui *u, const char *ssid, const char *bssid);
@@ -2116,7 +2116,7 @@ static void nm__ui_key0(nm_ui *u, int key)
 			else if (key == 't') nm__simple_bt(u, "trust");
 			else if (key == 'x' && d) { nm__copy(u->cwhat, sizeof u->cwhat, d->alias[0] ? d->alias : d->addr); u->ckind = 2; u->mode = NM_CONFIRM; }
 			else if (key == 's') {
-				int rc = NM_CALL(u, "scanning bluetooth", netman_bt_scan(5));
+				int rc = NM_CALL(u, "scanning bluetooth", netman_bt_scan(netman_config_int(&nc_cfg, NC_BT_SCAN_S)));
 				if (rc) nm__report(u, "scan", rc);
 				else { u->ndevs = nm_parse_bt(nm__o(), u->devs, NM_MAXDEV); u->msg[0] = 0; }
 				nm__cap_free();
@@ -2384,7 +2384,7 @@ static void nm__apply_cfg(nm_ui *u)
 
 static long long nm__now_ms(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000; }
 
-/* the timer tick: re-read the current tab. Wi-Fi reads the cached results every tick and asks the radio for a real scan every 30 s;
+/* the timer tick: re-read the current tab. Wi-Fi reads the cached results every tick and asks the radio for a real scan every wifi.scan_s seconds;
  * the other tabs read their sources (cheap local reads and short workers). Settings has nothing to refresh. */
 static void nm__auto_refresh(nm_ui *u)
 {
@@ -2395,7 +2395,7 @@ static void nm__auto_refresh(nm_ui *u)
 	if (!last_scan) last_scan = now;   /* the TUI scanned once on entry */
 	memcpy(msg, u->msg, sizeof msg);   /* a background refresh must not wipe the feedback of the user's last action */
 	if (u->tab == NM_WIFI) {
-		if (now - last_scan >= 30000) { nm__scan_req = 1; last_scan = now; }
+		if (now - last_scan >= 1000LL * netman_config_int(&nc_cfg, NC_WIFI_SCAN_S)) { nm__scan_req = 1; last_scan = now; }
 		nm_refresh(u);
 		nm__scan_req = 0;
 	} else if (u->tab == NM_ETH || nm__entlike(u)) {
@@ -2426,6 +2426,11 @@ static int nc_tui(void)
 	nm__ui.refresh_ms = netman_config_int(&nc_cfg, NC_TUI_REFRESH_MS);
 	nm__ui.rssi_good = netman_config_int(&nc_cfg, NC_WIFI_RSSI_GOOD); nm__ui.rssi_ok = netman_config_int(&nc_cfg, NC_WIFI_RSSI_OK); nm__ui.rssi_weak = netman_config_int(&nc_cfg, NC_WIFI_RSSI_WEAK);
 	for (int i = 0; i < NM_NTAB; i++) if (nm__ui.en[i]) { if (!ntab) nm__ui.tab = i; ntab++; }
+	{   /* tui.start_tab: a named tab that is enabled; anything else stays on the first one */
+		static const char *const nm[] = { "wifi", "ethernet", "bluetooth", "vpn", "links", "tor", "access", "bond", "tunnel", "settings" };
+		const char *want = netman_config_str(&nc_cfg, NC_TUI_START_TAB);
+		for (int i = 0; i < NM_NTAB && i < (int)(sizeof nm / sizeof *nm); i++) if (!strcmp(want, nm[i]) && (i == NM_SET || nm__ui.en[i])) { nm__ui.tab = i; if (i == NM_SET) nm__ss_enter(&nm__ui); }
+	}
 	tcgetattr(0, &nm__saved);
 	raw = nm__saved;
 	cfmakeraw(&raw);

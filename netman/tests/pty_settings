@@ -67,5 +67,13 @@ for size in "80 24" "40 12"; do
 	has "quit" "key bar at $1x$2"
 	keys q; keys q; has "EXIT:0" "clean exit at $1x$2"
 done
+# tui.start_tab opens the TUI on a named tab; bluetooth.scan_s is a setting like the rest
+fresh; printf '[tui]\nstart_tab = settings\n' >>"$conf"; start 100 26
+has "search" "start_tab = settings opens on the Settings tab"
+keys q; has "EXIT:0" "clean exit after start_tab"
+fresh; printf '[tui]\nstart_tab = tor\n' >>"$conf"; start 100 26
+hasnt "search" "a start_tab whose module is off falls back to the first tab"
+keys q; has "EXIT:0" "clean exit after the fallback"
+fresh; sed -i '/^\[bluetooth\]/{n;s/no/yes/}' "$conf"; start 100 26; keys BTab; keys /; lit "scan_s"; keys Enter; has "bluetooth.scan_s" "bluetooth.scan_s is found by search"
 echo "pty_settings: $pass ok, $fail failed"
 [ "$fail" -eq 0 ]

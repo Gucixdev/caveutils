@@ -11,6 +11,8 @@
 # backend = auto
 # The daemon joins known networks by itself (per-network switch: wifi known autoconnect SSID on|off).
 # autoconnect = yes
+# How often the Wi-Fi tab asks the radio for a real scan, in seconds. Between scans it shows the cached results. (5..600)
+# scan_s = 30
 # dBm at or above which a signal is 'good' (green in the TUI, 4 quality steps). (-120..0)
 # rssi_good = -55
 # dBm at or above which a signal is 'ok'. Must be lower than rssi_good. (-120..0)
@@ -21,6 +23,8 @@
 [bluetooth]
 # Bluetooth support: the bt commands, the Bluetooth tab.
 # enabled = yes
+# How long a Bluetooth scan listens, in seconds: the s key of the Bluetooth tab and `netman bt scan` without an argument. (1..60)
+# scan_s = 5
 # Register netman's own pairing agent (PIN / passkey / confirmation prompts). no = rely on another agent such as your desktop's.
 # agent = yes
 
@@ -209,7 +213,9 @@
 # theme = default
 # Box drawing and glyphs. auto = by locale; no = plain ASCII. (auto|yes|no)
 # unicode = auto
-# How often the TUI re-reads the current tab (ms). Change it live with + and - in the TUI; Wi-Fi asks the radio for a real scan every 30 s. (500..60000)
+# The tab the TUI opens on. first = the first tab that is enabled; a tab whose module is off falls back to first. (first|wifi|ethernet|bluetooth|vpn|links|tor|access|bond|tunnel|settings)
+# start_tab = first
+# How often the TUI re-reads the current tab (ms). Change it live with + and - in the TUI; Wi-Fi asks the radio for a real scan every wifi.scan_s seconds. (500..60000)
 # refresh_ms = 2000
 
 [privileges]

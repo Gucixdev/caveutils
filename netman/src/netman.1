@@ -50,7 +50,7 @@ known and discovered devices
 connected devices with battery, one tab\-separated line each
 .TP
 .B netman bt scan [SECONDS]
-discover devices, then list
+discover devices, then list (SECONDS defaults to bluetooth.scan_s)
 .TP
 .B netman bt info NAME_OR_MAC
 details of a device: class, RSSI, battery, profiles
@@ -635,6 +635,9 @@ Which daemon to talk to. auto = wpa_supplicant if its control socket exists for 
 .B wifi.autoconnect
 The daemon joins known networks by itself (per\-network switch: wifi known autoconnect SSID on|off). Default: yes. Panel tab: Wi\-Fi.
 .TP
+.B wifi.scan_s
+How often the Wi\-Fi tab asks the radio for a real scan, in seconds. Between scans it shows the cached results. Default: 30. Panel tab: Wi\-Fi.
+.TP
 .B wifi.rssi_good
 dBm at or above which a signal is 'good' (green in the TUI, 4 quality steps). Default: \-55. Panel tab: Wi\-Fi.
 .TP
@@ -646,6 +649,9 @@ dBm at or above which a signal is 'weak' (below it: bad). Must be lower than rss
 .TP
 .B bluetooth.enabled
 Bluetooth support: the bt commands, the Bluetooth tab. Default: yes. Panel tab: Bluetooth.
+.TP
+.B bluetooth.scan_s
+How long a Bluetooth scan listens, in seconds: the s key of the Bluetooth tab and `netman bt scan` without an argument. Default: 5. Panel tab: Bluetooth.
 .TP
 .B bluetooth.agent
 Register netman's own pairing agent (PIN / passkey / confirmation prompts). no = rely on another agent such as your desktop's. Default: yes. Panel tab: Bluetooth.
@@ -866,8 +872,11 @@ TUI colours. Default: default. Panel tab: Interface.
 .B tui.unicode
 Box drawing and glyphs. auto = by locale; no = plain ASCII. Default: auto. Panel tab: Interface.
 .TP
+.B tui.start_tab
+The tab the TUI opens on. first = the first tab that is enabled; a tab whose module is off falls back to first. Default: first. Panel tab: Interface.
+.TP
 .B tui.refresh_ms
-How often the TUI re\-reads the current tab (ms). Change it live with + and \- in the TUI; Wi\-Fi asks the radio for a real scan every 30 s. Default: 2000. Panel tab: Interface.
+How often the TUI re\-reads the current tab (ms). Change it live with + and \- in the TUI; Wi\-Fi asks the radio for a real scan every wifi.scan_s seconds. Default: 2000. Panel tab: Interface.
 .TP
 .B privileges.sudo
 When netman re\-runs itself through sudo: auto = only when the command needs root, never, always. Default: auto. Panel tab: Interface.

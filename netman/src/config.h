@@ -22,10 +22,12 @@
 	X(WIFI_ENABLED, "wifi", "enabled", "bool", "yes", "Wi-Fi support: the wifi commands, the Wi-Fi tab. no = skipped everywhere (CLI says 'wifi disabled in config').") \
 	X(WIFI_BACKEND, "wifi", "backend", "enum:auto|iwd|wpa", "auto", "Which daemon to talk to. auto = wpa_supplicant if its control socket exists for the interface, else iwd.") \
 	X(WIFI_AUTOCONNECT, "wifi", "autoconnect", "bool", "yes", "The daemon joins known networks by itself (per-network switch: wifi known autoconnect SSID on|off).") \
+	X(WIFI_SCAN_S, "wifi", "scan_s", "int:5:600", "30", "How often the Wi-Fi tab asks the radio for a real scan, in seconds. Between scans it shows the cached results.") \
 	X(WIFI_RSSI_GOOD, "wifi", "rssi_good", "int:-120:0", "-55", "dBm at or above which a signal is 'good' (green in the TUI, 4 quality steps).") \
 	X(WIFI_RSSI_OK, "wifi", "rssi_ok", "int:-120:0", "-65", "dBm at or above which a signal is 'ok'. Must be lower than rssi_good.") \
 	X(WIFI_RSSI_WEAK, "wifi", "rssi_weak", "int:-120:0", "-75", "dBm at or above which a signal is 'weak' (below it: bad). Must be lower than rssi_ok.") \
 	X(BT_ENABLED, "bluetooth", "enabled", "bool", "yes", "Bluetooth support: the bt commands, the Bluetooth tab.") \
+	X(BT_SCAN_S, "bluetooth", "scan_s", "int:1:60", "5", "How long a Bluetooth scan listens, in seconds: the s key of the Bluetooth tab and `netman bt scan` without an argument.") \
 	X(BT_AGENT, "bluetooth", "agent", "bool", "yes", "Register netman's own pairing agent (PIN / passkey / confirmation prompts). no = rely on another agent such as your desktop's.") \
 	X(NET_ENABLED, "net", "enabled", "bool", "yes", "Ethernet / IP management: the net and roam commands, the Ethernet/IP tab.") \
 	X(NET_DHCP, "net", "dhcp", "bool", "yes", "Built-in DHCPv4 client. no = `net dhcp` is refused and dhcp profiles are not applied (static profiles only).") \
@@ -99,7 +101,8 @@
 	X(TUN_IP, "tunnel", "ip_bin", "cmd", "", "Absolute path of ip (iproute2), used for L2TPv3 only; the other kinds use netlink. Empty = from PATH.") \
 	X(TUI_THEME, "tui", "theme", "enum:default|mono|light", "default", "TUI colours.") \
 	X(TUI_UNICODE, "tui", "unicode", "enum:auto|yes|no", "auto", "Box drawing and glyphs. auto = by locale; no = plain ASCII.") \
-	X(TUI_REFRESH_MS, "tui", "refresh_ms", "int:500:60000", "2000", "How often the TUI re-reads the current tab (ms). Change it live with + and - in the TUI; Wi-Fi asks the radio for a real scan every 30 s.") \
+	X(TUI_START_TAB, "tui", "start_tab", "enum:first|wifi|ethernet|bluetooth|vpn|links|tor|access|bond|tunnel|settings", "first", "The tab the TUI opens on. first = the first tab that is enabled; a tab whose module is off falls back to first.") \
+	X(TUI_REFRESH_MS, "tui", "refresh_ms", "int:500:60000", "2000", "How often the TUI re-reads the current tab (ms). Change it live with + and - in the TUI; Wi-Fi asks the radio for a real scan every wifi.scan_s seconds.") \
 	X(PRIV_SUDO, "privileges", "sudo", "enum:auto|never|always", "auto", "When netman re-runs itself through sudo: auto = only when the command needs root, never, always.")
 
 enum {
