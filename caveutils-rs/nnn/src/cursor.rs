@@ -80,6 +80,46 @@ mod tests {
         assert_eq!(cursor.at, 29);
     }
 
+    /// With `NNN_ORACLE=file` (lean4/run): every move over a grid of lists, screens and states, the lines `oracle` of the Lean
+    /// model prints: `OP ROWS ENTRIES AT FIRST ARGS -> AT FIRST`.
+    #[test]
+    fn oracle_cursor() {
+        use std::io::Write;
+        let Some(path) = std::env::var_os("NNN_ORACLE") else { return };
+        let mut out = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+        for rows in [-2isize, 1, 2, 3, 4, 7, 10] {
+            for entries in [0usize, 1, 2, 3, 5, 10, 11, 23] {
+                for at in 0..entries + 2 {
+                    for first in 0..entries + 2 {
+                        let head = format!("{rows} {entries} {at} {first}");
+                        let end = |c: &Cursor| format!("-> {} {}", c.at, c.first);
+                        let from = || Cursor { at, first };
+                        for target in -1..entries as isize + 2 {
+                            for jump in [false, true] {
+                                let mut c = from();
+                                c.go(target, entries, rows, jump);
+                                writeln!(out, "go {head} {target} {} {}", u8::from(jump), end(&c)).unwrap();
+                            }
+                        }
+                        for around in [false, true] {
+                            let mut c = from();
+                            c.down(entries, rows, around);
+                            writeln!(out, "down {head} {} {}", u8::from(around), end(&c)).unwrap();
+                            let mut c = from();
+                            c.up(entries, rows, around);
+                            writeln!(out, "up {head} {} {}", u8::from(around), end(&c)).unwrap();
+                        }
+                        for (down, half) in [(false, false), (false, true), (true, false), (true, true)] {
+                            let mut c = from();
+                            c.page(down, half, entries, rows);
+                            writeln!(out, "page {head} {} {} {}", u8::from(down), u8::from(half), end(&c)).unwrap();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn short_and_empty_lists() {
         let mut cursor = Cursor { at: 40, first: 30 };

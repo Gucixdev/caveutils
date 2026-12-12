@@ -46,6 +46,23 @@ kept until the file changes. While keys wait to be read, `[...]` is drawn instea
 were given and, for the scenarios of file operations and commands, the same files and trash left behind, as the C
 version in its 198 scenarios.
 
+## Proved and checked
+
+The cursor and the part of the list on the screen (`src/cursor.rs`, the rules of `move_cursor` in `nnn.c`) are modelled in
+Lean 4 and held to an optimum:
+
+```sh
+lean4/run     # proofs (core Lean, no Mathlib), axiom audit, source scan, then the Rust against the model on 354508 moves
+julia/run     # the scroll of every `go` against an integer program (JuMP + HiGHS via devframework's Opt)
+```
+
+Proved for every list, screen and state (12 theorems, `lean4/Nnn/Cursor.lean`): after any key the cursor is in the list,
+on the screen, and no blank rows are left under the list; the screen position is the nearest one to where the margin rule
+wants it among all that satisfy this; a step scrolls by at most one row and keeps the margin, or what the cursor had.
+A first reading of "a step always keeps the margin" was wrong (after a jump to the edge a step cannot restore it); a brute
+force over small lists found it before the proof was tried, so the theorem says what is true. The theorems are about a
+model written after the Rust; `lean4/run` and `julia/run` are what hold the program to it.
+
 ## What is not ported yet
 
 Not at all, by choice, the rarely used parts of the C version: copy and move under another
