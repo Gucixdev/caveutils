@@ -72,6 +72,9 @@ keys Escape
 keys /; keys Escape; keys /; keys g u e s t; has "/guest" "filter shown"; hasnt "Neighbour" "filter hides the others"; has "Guest cafe" "filter keeps the match"
 keys Enter; keys /; keys Escape; has "Neighbour" "esc clears the filter"
 keys "?"; has "WI-FI" "help text"; has "BLUETOOTH" "help has the bluetooth section"; keys "Escape"; hasnt "WI-FI" "esc closes help"
+# --- bt connected (for bars): one tab-separated line per connected device, battery included
+out=$(cd "$work" && NETMAN_CONFIG=$work/c.conf "$work/fakes" "$work/logcli" "$work/nm" bt connected 2>&1)
+[ "$out" = "$(printf '11:22:33:44:55:66\t80\tHeadphones')" ] && ok || no "bt connected line" "$out"
 # --- Bluetooth
 keys 3; has "Headphones" "bt list"; has "AA:BB:CC:DD:EE:FF" "bt address"; has "CPT" "headphones flags"; has "-45 dBm" "bt rssi"; has "bat  80%" "bt battery in the row"; has "adapter on  2 paired  1 connected  3 known" "bt adapter stats in the header"
 keys j; keys i; has "details" "bt details"; has "battery" "bt battery"; has "A2DP" "bt profiles"; keys Escape

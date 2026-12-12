@@ -422,6 +422,10 @@ static void dbus_tests(void)
 	cap_begin(); CHECK(netman_bt_list() == 0, "bt list, err=%s", eb); cap_end();
 	CHECK(strstr(ob, "AA:BB:CC:DD:EE:FF") && strstr(ob, "Fake Pad"), "bt list: %s", ob);
 
+	/* connected devices with their battery, for bars (this fake has none connected; the pty test covers the line format) */
+	cap_begin(); CHECK(netman_bt_connected() == 0, "bt connected, err=%s", eb); cap_end();
+	CHECK(!*ob, "bt connected prints nothing when no device is connected: %s", ob);
+
 	/* pair, non-interactive --pin: the agent answers every prompt */
 	netman_bt_set_pin("424242");
 	cap_begin(); CHECK(netman_bt_action("pair", "Fake Pad") == 0, "pair rc, err=%s", eb); cap_end();

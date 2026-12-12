@@ -126,6 +126,7 @@ static int h_wifi_known(const nc_cmd *c, int n, char **a)
 }
 
 static int h_bt_list(const nc_cmd *c, int n, char **a) { (void)c; (void)n; (void)a; return netman_bt_list(); }
+static int h_bt_connected(const nc_cmd *c, int n, char **a) { (void)c; (void)n; (void)a; return netman_bt_connected(); }
 static int h_bt_scan(const nc_cmd *c, int n, char **a) { (void)c; return netman_bt_scan(n > 0 ? atoi(a[0]) : 5); }
 static int h_bt_info(const nc_cmd *c, int n, char **a) { return n < 1 ? nc_usage(c) : netman_bt_info(a[0]); }
 static int h_bt_agent(const nc_cmd *c, int n, char **a) { (void)c; return netman_bt_agent(n > 0 ? atoi(a[0]) : 0); }
@@ -819,6 +820,7 @@ static const nc_cmd nc_table[] = {
 	{ "wifi hotspot", "start SSID [PASSPHRASE] | stop", h_wifi_hotspot, R_WPA, "wifi", "share a connection as an access point", "" },
 	{ "wifi known", "[autoconnect SSID on|off]", h_wifi_known, R_WPA, "wifi", "saved networks, and their autoconnect switch", "" },
 	{ "bt list", "", h_bt_list, R_NO, "bluetooth", "known and discovered devices", "" },
+	{ "bt connected", "", h_bt_connected, R_NO, "bluetooth", "connected devices with battery, one tab-separated line each", "" },
 	{ "bt scan", "[SECONDS]", h_bt_scan, R_NO, "bluetooth", "discover devices, then list", "" },
 	{ "bt info", "NAME_OR_MAC", h_bt_info, R_NO, "bluetooth", "details of a device: class, RSSI, battery, profiles", "" },
 	{ "bt connect", "NAME_OR_MAC", h_bt_action, R_NO, "bluetooth", "connect a paired device", "" },

@@ -24,6 +24,7 @@ int netman_bt_power(int on);
 void netman_bt_set_pin(const char *pin);                             /* non-interactive: answer PIN/passkey prompts with it, accept confirmations */
 int netman_bt_agent(int seconds);                                    /* register as the default pairing agent for N seconds (<=0: until SIGINT) */
 int netman_bt_info(const char *name_or_mac);                         /* details of one device: address, class, RSSI, paired/trusted/connected, battery, profiles */
+int netman_bt_connected(void);                                       /* for scripts and bars: one line per connected device, "ADDRESS<TAB>BATTERY%<TAB>ALIAS", the battery "-" when the device reports none; nothing when none is connected */
 int netman_bt_stats(void);                                           /* machine lines for the TUI: "stats powered=1 discovering=0 paired=N connected=N known=N" and "battery MAC PCT" per device that reports one */
 int netman_bt_adapter(void);                                         /* "key   value" lines of the adapter: address, name, powered, discoverable, pairable, discovering, paired / connected counts */
 int netman_bt_status(void);                                          /* "bt       adapter on, nothing connected" style lines */
@@ -348,6 +349,23 @@ int netman_bt_adapter(void)
 	fprintf(NETMAN_OUT, "%-14s %s\n", "discovering", NB_YN("Discovering"));
 #undef NB_YN
 	fprintf(NETMAN_OUT, "%-14s %d paired, %d connected, %d known\n", "devices", paired, conn, known);
+	close(fd);
+	return 0;
+}
+
+int netman_bt_connected(void)
+{
+	int fd = netman_dbus_system_bus();
+	if (fd < 0) return 1;
+	if (netman_bt__bz_load(fd)) { close(fd); return 1; }
+	for (int i = 0; i < netman_dbus_nprops; i++) {
+		const char *path = netman_dbus_props[i].path, *b;
+		if (strcmp(netman_dbus_props[i].iface, netman_bt__DEV) || *netman_dbus_props[i].key) continue;
+		if (strcmp(netman_dbus_pget(path, netman_bt__DEV, "Connected") ?: "", "true")) continue;
+		b = netman_dbus_pget(path, "org.bluez.Battery1", "Percentage");
+		if (b) fprintf(NETMAN_OUT, "%s\t%d\t%s\n", netman_dbus_pget(path, netman_bt__DEV, "Address") ?: "?", atoi(b), netman_dbus_pget(path, netman_bt__DEV, "Alias") ?: "?");
+		else fprintf(NETMAN_OUT, "%s\t-\t%s\n", netman_dbus_pget(path, netman_bt__DEV, "Address") ?: "?", netman_dbus_pget(path, netman_bt__DEV, "Alias") ?: "?");
+	}
 	close(fd);
 	return 0;
 }
