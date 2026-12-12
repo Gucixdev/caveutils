@@ -13,7 +13,7 @@ The individual commands, for running one:
 
     tests/settings_test.c (schema consistency: every config key has an entry; 616 checks), tests/settings_cli_test (settings goldens, JSON validity, atomic writes, pick through a fake menu), tests/pty_settings (the Settings tab in tmux under `unshare -Urn`: keys, mouse, 80x24 and 40x12)
 
-    tests/nmapi_test (the D-Bus NetworkManager API served by `netman daemon`, 60 checks: a private dbus-daemon, a raw-wire client in tests/nmapi_raw_test.c, `unshare -Urnm`), tests/ssh_test.c, mesh_test.c, bonding_test.c, tunnel_test.c (fake ssh / ssh-keyscan / ip / batctl, real netlink in `unshare -Urn`), tests/pty_mods (the four tabs in the real TUI)
+    tests/nmapi_test (the D-Bus NetworkManager API served by `netman daemon`, 60 checks: a private dbus-daemon, a raw-wire client in tests/nmapi_raw_test.c, `unshare -Urnm`), tests/ssh_test.c, mesh_test.c, bonding_test.c, keys_test.c (24 checks: gpg colon listings, ssh-keygen -L windows, a temp ~/.ssh, a fake clock), tunnel_test.c (fake ssh / ssh-keyscan / ip / batctl, real netlink in `unshare -Urn`), tests/pty_mods (the four tabs in the real TUI)
 
 tests/qemu/run                               boots a throw-away VM (host kernel, restricted user-mode NIC, read-only repo) and runs the root-needing tests there: real wpa_supplicant joining a WPA2 AP on mac80211_hwsim, the DHCP client against slirp, real nft and WireGuard in namespaces (32 pass, 3 skip on 2026-11-15; needs qemu, KVM; see tests/qemu/readme.md). Not part of tests/run.
 

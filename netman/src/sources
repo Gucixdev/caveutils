@@ -10,6 +10,7 @@ src/mods/nl_dot1x.c
 src/mods/wol.c
 src/mods/tether.c
 src/mods/licence.c
+src/mods/keys.c
 src/mods/wireguard.c
 src/mods/vpn/vpnmod.c
 src/mods/vpn/openvpn.c

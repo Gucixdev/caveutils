@@ -62,6 +62,9 @@
 	X(LIC_RENEW_HOOK, "licence", "renew_hook", "cmd", "", "Command (split on spaces, no shell) run by `licence renew NAME`: gets NAME CURRENT_PATH NEW_PATH and must write the renewed licence to NEW_PATH. netman never contacts a network for renewal itself.") \
 	X(LIC_APPLY_HOOK, "licence", "key_apply_hook", "cmd", "", "Command run after `key rotate NAME`: gets NAME NEW_PUBKEY; failing restores the old key.") \
 	X(LICENCE_ENABLED, "licence", "enabled", "bool", "yes", "Licence files, expiry check, renewal hook and WireGuard key rotation: the licence and key commands, the licence line in the Links tab.") \
+	X(KEYS_DIR, "keys", "dir", "path", "~/.ssh", "Directory of the SSH keys and certificates (NAME.pub with a private NAME beside it, NAME-cert.pub). Read-only.") \
+	X(KEYS_WARN, "keys", "warn_days", "int:0:365", "30", "`keys status` flags an SSH certificate or GPG key expiring within this many days.") \
+	X(KEYS_ENABLED, "keys", "enabled", "bool", "yes", "Expiry dates of SSH keys and certificates and of GPG keys (read-only): the keys status command and the key rows in the Links tab. GPG keys come from `gpg --list-secret-keys`; no gpg binary, no rows.") \
 	X(TETHER_ENABLED, "tether", "enabled", "bool", "no", "USB / Bluetooth tethering detection and share-out: `netman tether`, tether profile adds, the tether rows in the Links tab. Off by default: sharing changes firewall and forwarding.") \
 	X(WG_ENABLED, "wireguard", "enabled", "bool", "yes", "Native WireGuard (generic netlink): the wg commands and WireGuard profiles of the vpn commands. no = only OpenVPN profiles work.") \
 	X(NMAPI_ENABLED, "nmapi", "enabled", "bool", "yes", "NetworkManager D-Bus API (org.freedesktop.NetworkManager) served by `netman daemon`, so nm-applet / libnm / nmcli style clients work against netman.") \

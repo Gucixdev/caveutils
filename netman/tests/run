@@ -40,13 +40,14 @@ ARGS=selftest unit net_test
 unit net_score_test
 unit netlink_test $NL
 unit bonding_test $(MOD bonding) $NL
+unit keys_test $(MOD "bonding|keys") $NL
 unit ssh_test $(MOD ssh) $NL
 unit tunnel_test $(MOD tunnel) $NL
 unit mesh_test $(MOD mesh) $VPN $NL
 WD=tests unit vpn_test $VPN
 unit vpnmod_test $VPN
 unit tor_test $VPN
-unit logic_test -DNETMAN_NO_MAIN src/config.c $NL $VPN $(MOD 'ssh|mesh|bonding|tunnel')
+unit logic_test -DNETMAN_NO_MAIN src/config.c $NL $VPN $(MOD "ssh|mesh|bonding|tunnel|keys")
 for t in cli_test settings_cli_test nmapi_test pty pty_mods pty_settings pty_tor pty_vpn pty_netlink; do script "$t"; done
 
 echo "----"

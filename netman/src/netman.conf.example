@@ -116,6 +116,14 @@
 # Licence files, expiry check, renewal hook and WireGuard key rotation: the licence and key commands, the licence line in the Links tab.
 # enabled = yes
 
+[keys]
+# Directory of the SSH keys and certificates (NAME.pub with a private NAME beside it, NAME-cert.pub). Read-only.
+# dir = ~/.ssh
+# `keys status` flags an SSH certificate or GPG key expiring within this many days. (0..365)
+# warn_days = 30
+# Expiry dates of SSH keys and certificates and of GPG keys (read-only): the keys status command and the key rows in the Links tab. GPG keys come from `gpg --list-secret-keys`; no gpg binary, no rows.
+# enabled = yes
+
 [tether]
 # USB / Bluetooth tethering detection and share-out: `netman tether`, tether profile adds, the tether rows in the Links tab. Off by default: sharing changes firewall and forwarding.
 # enabled = no

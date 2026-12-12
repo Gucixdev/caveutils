@@ -35,6 +35,7 @@
 #include "mods/firewall.h"
 #include "mods/netlink.h"
 #include "mods/licence.h"
+#include "mods/keys.h"
 #include "config.h"
 #include "settings.h"
 #include "priv.h"

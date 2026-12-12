@@ -1053,7 +1053,7 @@ static void nm__eth_refresh(nm_ui *u)
 
 /* ---- Links tab: read-only rows from the saved .ent profiles, the live kernel state and the licence store ---- */
 
-static const char *const nm__ent_order[] = { "bond", "bridge", "vlan", "uplink", "tether", "licence" };
+static const char *const nm__ent_order[] = { "bond", "bridge", "vlan", "uplink", "tether", "licence", "key" };
 
 static void nm__ent_add(nm_ui *u, const char *kind, const char *name, const char *state, int lvl, const char *prof, const char *fmt, ...)
 {
@@ -1214,6 +1214,18 @@ static void nm__ent_refresh(nm_ui *u)
 			time_t ex = l[i].expires;
 			if (ex) { ex -= 1; gmtime_r(&ex, &tm); strftime(when, sizeof when, "%Y-%m-%d", &tm); } else snprintf(when, sizeof when, "never");
 			nm__ent_add(u, "licence", l[i].name, l[i].state == 2 ? "expired" : l[i].state == 1 ? "expiring" : "valid", l[i].state == 2 ? 2 : l[i].state == 1 ? 1 : 0, "", "%s%s%s  expires %s%s", l[i].holder, l[i].holder[0] ? "  " : "", l[i].kind, when, l[i].days == 99999 ? "" : l[i].days < 0 ? "  (expired)" : "");
+		}
+	}
+	if (nc_enabled("keys")) {
+		static netman_kexp kx[128];
+		int nk = netman_keys_list(kx, 128);
+		for (int i = 0; i < nk; i++) {
+			char nm[64], when[40];
+			struct tm tm;
+			time_t ex = kx[i].expires - 1;
+			if (kx[i].expires) { localtime_r(&ex, &tm); strftime(when, sizeof when, "%Y-%m-%d", &tm); } else snprintf(when, sizeof when, "never");
+			snprintf(nm, sizeof nm, "%s:%s", kx[i].kind, kx[i].name);
+			nm__ent_add(u, "key", nm, kx[i].state == 2 ? "expired" : kx[i].state == 1 ? "expiring" : kx[i].state == 3 ? "weak" : "valid", kx[i].state == 2 ? 2 : kx[i].state ? 1 : 0, "", "%s  expires %s", kx[i].detail, when);
 		}
 	}
 	for (int i = 1; i < u->nent; i++) {   /* stable insertion sort by kind, then name */
@@ -1646,6 +1658,11 @@ static void nm__info_ent(nm_ui *u, const nm_ent *e, int full)
 {
 	nm__dlv(u, "kind", e->kind); nm__dlv(u, "name", e->name); nm__dlv(u, "state", e->state);
 	nm__dlv(u, "detail", e->detail);
+	if (!strcmp(e->kind, "key")) {
+		nm__dl(u, "(read-only: dates come from the key files, ssh-keygen -L and gpg --list-secret-keys; netman never prints a key)");
+		nm__dlv(u, "warn window", netman_config_str(&nc_cfg, NC_KEYS_WARN));
+		return;
+	}
 	if (!strcmp(e->kind, "licence")) {
 		netman_lic l;
 		if (netman_lic_load(e->name, &l) == 0) {

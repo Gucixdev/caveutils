@@ -74,6 +74,7 @@ static const struct { const char *group, *text; } nc_group_notes[] = {
 	{ "settings", "the settings schema (src/settings.c) as commands: list, get, set, toggle, reset, check, a JSON API (--dump-api) and dmenu helpers (menu | dmenu | pick). The Settings tab of the TUI shows the same data. Writes go to ~/.config/netman/netman.conf only, atomically, comments kept." },
 	{ "licence", "licence files NAME.lic with expiry, the expiry check (exit 1 when anything expires soon), and hook-driven renewal. Switched by licence.enabled." },
 	{ "key", "WireGuard key rotation (NAME.key in licence.dir). Switched by licence.enabled." },
+	{ "keys", "read-only expiry dates: SSH keys and certificates (keys.dir), GPG keys and subkeys (gpg --list-secret-keys) and the licences, in one table; exit 1 when any is expiring, expired or has a private key readable by others. The Links tab shows the same rows. Switched by keys.enabled." },
 	{ "wol", "Wake-on-LAN magic packet. Switched by link.enabled." },
 	{ "wg", "native WireGuard over generic netlink (src/mods/wireguard.c), no wg binary: keys and live peer edits on a running interface (add, delete, new endpoint: the other peers keep their sessions). Profiles and routes stay with the vpn commands. Switched by wireguard.enabled; with it off only OpenVPN profiles come up." },
 };

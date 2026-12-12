@@ -38,6 +38,8 @@ static void nc_apply(const netman_config *c)
 	{ const char *e = getenv("NETMAN_CONF_DIR"); if (e && *e) netman_conf_dir = e; }   /* profile directory (NAME.conf / NAME.ent), default /etc/netman: relocation and tests */
 	netman_lic_dir = netman_config_str(c, NC_LIC_DIR);
 	netman_lic_warn_days = netman_config_int(c, NC_LIC_WARN);
+	netman_keys_ssh_dir = netman_config_str(c, NC_KEYS_DIR);
+	netman_keys_warn_days = netman_config_int(c, NC_KEYS_WARN);
 	netman_lic_renew_hook = netman_config_str(c, NC_LIC_RENEW_HOOK);
 	netman_lic_apply_hook = netman_config_str(c, NC_LIC_APPLY_HOOK);
 	netman_wifi_backend(!strcmp(b, "iwd") ? 1 : !strcmp(b, "wpa") ? 2 : 0);
@@ -63,7 +65,7 @@ static int nc_vpn_has_profiles(void)
 
 static int nc_enabled(const char *module)
 {
-	static const struct { const char *m; int k; } t[] = { { "wifi", NC_WIFI_ENABLED }, { "bluetooth", NC_BT_ENABLED }, { "net", NC_NET_ENABLED }, { "roaming", NC_ROAM_ENABLED }, { "vpn", NC_VPN_ENABLED }, { "firewall", NC_FW_ENABLED }, { "metrics", NC_METRICS_ENABLED }, { "bridge", NC_BRIDGE_ENABLED }, { "vlan", NC_VLAN_ENABLED }, { "route", NC_ROUTE_ENABLED }, { "link", NC_LINK_ENABLED }, { "dot1x", NC_DOT1X_ENABLED }, { "licence", NC_LICENCE_ENABLED }, { "tether", NC_TETHER_ENABLED }, { "wireguard", NC_WG_ENABLED }, { "nmapi", NC_NMAPI_ENABLED }, { "tor", NC_TOR_ENABLED }, { "ssh", NC_SSH_ENABLED }, { "mesh", NC_MESH_ENABLED }, { "bonding", NC_BOND_ENABLED }, { "tunnel", NC_TUN_ENABLED } };
+	static const struct { const char *m; int k; } t[] = { { "wifi", NC_WIFI_ENABLED }, { "bluetooth", NC_BT_ENABLED }, { "net", NC_NET_ENABLED }, { "roaming", NC_ROAM_ENABLED }, { "vpn", NC_VPN_ENABLED }, { "firewall", NC_FW_ENABLED }, { "metrics", NC_METRICS_ENABLED }, { "bridge", NC_BRIDGE_ENABLED }, { "vlan", NC_VLAN_ENABLED }, { "route", NC_ROUTE_ENABLED }, { "link", NC_LINK_ENABLED }, { "dot1x", NC_DOT1X_ENABLED }, { "licence", NC_LICENCE_ENABLED }, { "keys", NC_KEYS_ENABLED }, { "tether", NC_TETHER_ENABLED }, { "wireguard", NC_WG_ENABLED }, { "nmapi", NC_NMAPI_ENABLED }, { "tor", NC_TOR_ENABLED }, { "ssh", NC_SSH_ENABLED }, { "mesh", NC_MESH_ENABLED }, { "bonding", NC_BOND_ENABLED }, { "tunnel", NC_TUN_ENABLED } };
 	if (!module) return 1;
 	if (!strcmp(module, "links"))   /* pseudo module: the Links tab exists while any of the modules it shows is on */
 		return netman_config_bool(&nc_cfg, NC_BRIDGE_ENABLED) || netman_config_bool(&nc_cfg, NC_VLAN_ENABLED) || netman_config_bool(&nc_cfg, NC_ROUTE_ENABLED) ||
@@ -560,6 +562,11 @@ static int h_lic_status(const nc_cmd *c, int n, char **a)
 	(void)c; (void)n; (void)a;
 	return netman_lic_status(stdout) > 0 ? 1 : 0;      /* exit 1 when anything is expiring/expired: usable in cron */
 }
+static int h_keys_status(const nc_cmd *c, int n, char **a)
+{
+	(void)c; (void)n; (void)a;
+	return netman_keys_status(stdout) > 0 ? 1 : 0;      /* exit 1 when any key, certificate or licence is expiring, expired or weak: usable in cron */
+}
 static int h_lic_renew(const nc_cmd *c, int n, char **a)
 {
 	(void)c; (void)n;
@@ -937,6 +944,7 @@ static const nc_cmd nc_table[] = {
 	{ "ent ecmp", "NAME", h_ent_ecmp, R_YES, NULL, "run the multi-uplink failover loop for an ecmp profile (= route ecmp)", "" },
 	{ "ent tether", "", h_ent_tether, R_NO, "tether", "detected tethering devices (= tether detect)", "" },
 	{ "wol", "IFACE MAC", h_wol, R_YES, "link", "send a Wake-on-LAN magic packet out of IFACE", "UDP broadcast to port 9. Setting the NIC itself to wake on LAN is `link save NAME wol iface=IFACE wol=g`." },
+	{ "keys status", "", h_keys_status, R_NO, "keys", "expiry of SSH keys and certificates, GPG keys and licences (exit 1 when any needs attention)", "Read-only. SSH: NAME.pub with a private NAME in keys.dir (WEAK when group or other can read it) and the Valid: window of NAME-cert.pub (ssh-keygen -L). GPG: gpg --list-secret-keys, subkeys too. Licences: the .lic files of licence.dir. Warns inside keys.warn_days." },
 	{ "licence status", "", h_lic_status, R_NO, "licence", "licences and their expiry (exit 1 when any expires soon or has)", "Files NAME.lic in licence.dir. Warns inside licence.warn_days." },
 	{ "licence renew", "NAME", h_lic_renew, R_YES, "licence", "renew a licence through licence.renew_hook", "The hook gets NAME CURRENT_PATH NEW_PATH and writes the new licence; netman checks it names the same licence and expires later, then swaps atomically and keeps NAME.lic.prev. netman itself never contacts a network." },
 	{ "key rotate", "NAME", h_key_rotate, R_YES, "licence", "new WireGuard key for NAME; prints the new public key", "Writes NAME.key mode 0600, keeps the old one as NAME.key.prev, then runs licence.key_apply_hook (NAME PUBKEY); if the hook fails the old key is restored. No `wg` binary needed." },

@@ -427,6 +427,9 @@ detected tethering devices (= tether detect)
 .B netman wol IFACE MAC
 send a Wake\-on\-LAN magic packet out of IFACE. UDP broadcast to port 9. Setting the NIC itself to wake on LAN is `link save NAME wol iface=IFACE wol=g`.
 .TP
+.B netman keys status
+expiry of SSH keys and certificates, GPG keys and licences (exit 1 when any needs attention). Read\-only. SSH: NAME.pub with a private NAME in keys.dir (WEAK when group or other can read it) and the Valid: window of NAME\-cert.pub (ssh\-keygen \-L). GPG: gpg \-\-list\-secret\-keys, subkeys too. Licences: the .lic files of licence.dir. Warns inside keys.warn_days.
+.TP
 .B netman licence status
 licences and their expiry (exit 1 when any expires soon or has). Files NAME.lic in licence.dir. Warns inside licence.warn_days.
 .TP
@@ -550,6 +553,9 @@ licence files NAME.lic with expiry, the expiry check (exit 1 when anything expir
 .TP
 .B key
 WireGuard key rotation (NAME.key in licence.dir). Switched by licence.enabled.
+.TP
+.B keys
+read\-only expiry dates: SSH keys and certificates (keys.dir), GPG keys and subkeys (gpg \-\-list\-secret\-keys) and the licences, in one table; exit 1 when any is expiring, expired or has a private key readable by others. The Links tab shows the same rows. Switched by keys.enabled.
 .TP
 .B wol
 Wake\-on\-LAN magic packet. Switched by link.enabled.
@@ -741,6 +747,15 @@ Command run after `key rotate NAME`: gets NAME NEW_PUBKEY; failing restores the 
 .TP
 .B licence.enabled
 Licence files, expiry check, renewal hook and WireGuard key rotation: the licence and key commands, the licence line in the Links tab. Default: yes. Acting on it needs root. Panel tab: Licence.
+.TP
+.B keys.dir
+Directory of the SSH keys and certificates (NAME.pub with a private NAME beside it, NAME\-cert.pub). Read\-only. Default: ~/.ssh. Panel tab: Keys.
+.TP
+.B keys.warn_days
+`keys status` flags an SSH certificate or GPG key expiring within this many days. Default: 30. Panel tab: Keys.
+.TP
+.B keys.enabled
+Expiry dates of SSH keys and certificates and of GPG keys (read\-only): the keys status command and the key rows in the Links tab. GPG keys come from `gpg \-\-list\-secret\-keys`; no gpg binary, no rows. Default: yes. Panel tab: Keys.
 .TP
 .B tether.enabled
 USB / Bluetooth tethering detection and share\-out: `netman tether`, tether profile adds, the tether rows in the Links tab. Off by default: sharing changes firewall and forwarding. Default: no. Acting on it needs root. Panel tab: Links.
