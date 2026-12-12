@@ -65,7 +65,7 @@ Group route instead of sudo (wpa_supplicant only; run these yourself, netman nev
 
 ## TUI
 
-Tabs Wi-Fi | Ethernet/IP | Bluetooth | VPN | Links (read-only, only while one of the link modules bridge / vlan / route / link / dot1x / tether is enabled) | Settings. Calls that can block run in a worker (spinner, esc cancels). `?` shows the same text as `netman help tui`.
+Tabs Wi-Fi | Ethernet/IP | Bluetooth | VPN | Links (read-only, only while one of the link modules bridge / vlan / route / link / dot1x / tether is enabled) | Tor | Access (ssh, mesh, keys, licences) | Bond | Tunnel | Settings (one list of every setting under category headers, a search bar on top). Calls that can block run in a worker (spinner, esc cancels). `?` shows the same text as `netman help tui`.
 
 - Wi-Fi rows: `lock-glyph  name  TAG  -52 dBm  96%  saved auto`. Hidden networks show `<hidden> BSSID`, control bytes are escaped, long/CJK names are
   cut by display cells with an ellipsis. Security is a lock plus a text tag (WPA2/WPA3/WEP/OPEN/802.1X); without Unicode it is `[*]` / `open`;

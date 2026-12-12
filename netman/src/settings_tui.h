@@ -1,10 +1,13 @@
 /* settings_tui.h - the Settings tab of the TUI (the last tab, under the normal tab bar). Included by tui.h after the row helpers; one translation unit.
  *
- * Data comes from the schema (settings.c): tabs = schema tabs that have something to show, plus a first "Modules" tab that holds every
- * section's `enabled` switch. A module's own tab exists only while the module is enabled. Rows: checkbox for yes/no, value, source
- * (default / system / user / env), the one-line description and the details (default, range, flags) below the list.
- * Keys: j k arrows move, h l / arrows change the page (tab / shift-tab / 1-5 change the main tab), enter/space toggles or cycles or edits,
- * - + step, e edit, d reset to default, / search (all settings), esc clears the search. The files are re-read each time the tab is selected. The mouse works (SGR 1006): click a tab or a row, click the selected row again to act,
+ * One tab, one scrollable list. The schema (settings.c) gives the categories: a first "Modules" category that holds every
+ * section's `enabled` switch, then Wi-Fi, Bluetooth, Network ... A module's own category exists only while the module is enabled. A
+ * category is a header line followed by its settings: checkbox for yes/no, value, source (default / system / user / env); the one-line
+ * description and the details (default, range, flags) of the selected one sit below the list. The search bar is the line under the tab bar.
+ * Keys: j k arrows move over the settings (headers are skipped), h l jump to the previous / next category (tab / shift-tab / 1-5 change
+ * the main tab), enter/space toggles or cycles or edits, - + step, e edit, d reset to default, / search, esc clears the search. The files
+ * are re-read each time the tab is selected. The mouse works (SGR 1006): click a row, click the selected row again to act, click the search
+ * bar to search, the
  * wheel scrolls. Every change is written at once to the user config file (atomic, comments kept) and applied live where it is safe;
  * the schema's `restart` settings say "restart needed" instead.
  */
@@ -16,18 +19,18 @@ typedef struct { int b, x, y, rel; } nm_mouse_ev;
 static nm_mouse_ev nm__mouse;                        /* the last mouse event read by nm__read_key */
 
 #define NM_SS_MAXTAB 24
-#define NM_SS_MAXROW 96
+#define NM_SS_MAXROW 192                         /* settings + category headers */
 typedef struct {
 	netman_config c;                                /* working copy: what the files + environment say right now */
 	char path[512];                                 /* the file edits go to */
-	int tab, nvt, vt[NM_SS_MAXTAB];                 /* current visible tab (index into vt), visible tab ids (0 = Modules, 1+i = schema tab i) */
-	int sel[NM_SS_MAXTAB + 1], top[NM_SS_MAXTAB + 1];
-	int rows[NM_SS_MAXROW], nrows, dotted;
+	int tab, nvt, vt[NM_SS_MAXTAB];                 /* visible categories (0 = Modules, 1+i = schema tab i); tab is only the cursor memory of nm__ss_tabs */
+	int sel[1], top[1];
+	int rows[NM_SS_MAXROW], nrows;                  /* >= 0: a setting (config key); < 0: the header of category -1 - rows[i] */
+	char dot[NM_SS_MAXROW];                         /* show the section.key name (the category mixes sections, or a search is on) */
 	char filter[64];
 	int typing;                                     /* '/' prompt open */
 	int editing, len; char buf[300];
 	char msg[300]; int msgerr;
-	int tx0[NM_SS_MAXTAB], tx1[NM_SS_MAXTAB], ntx, tfirst;   /* tab bar hit boxes (screen columns), first drawn tab */
 	int lrow0, lrows;                               /* first screen row of the list and its height */
 	int mouse_on;
 } nm_sset;
@@ -56,31 +59,44 @@ static void nm__ss_tabs(nm_sset *s)
 	for (int i = 0; i < s->nvt; i++) if (s->vt[i] == keep) s->tab = i;
 }
 
-static int nm__ss_slot(const nm_sset *s) { return s->filter[0] ? NM_SS_MAXTAB : s->tab; }   /* sel/top index: the search view has its own */
+static int nm__ss_slot(const nm_sset *s) { (void)s; return 0; }
+
+static int nm__ss_in_view(const nm_sset *s, int k, int id)   /* is key k listed under category id right now (search or not)? */
+{
+	if (s->filter[0]) {
+		char full[96], hay[400];
+		if (nset_hidden(&s->c, k) || (nset_is_gate(k) ? 0 : nset_tab_index(k) + 1) != id) return 0;
+		netman_config_fullname(k, full, sizeof full);
+		snprintf(hay, sizeof hay, "%s %s", full, netman_config_doc(k));
+		return nm__ss_match(hay, s->filter);
+	}
+	return nm__ss_on_tab(s, k, id);
+}
+
+static void nm__ss_select_key(nm_sset *s, int k)   /* put the cursor on key k when it is listed */
+{
+	for (int i = 0; i < s->nrows; i++) if (s->rows[i] == k) { s->sel[0] = i; return; }
+}
 
 static void nm__ss_rows(nm_sset *s)
 {
-	int id = s->nvt ? s->vt[s->tab] : 0, nsec = 0;
-	char first[32] = "";
 	s->nrows = 0;
-	for (int k = 0; k < NC_N && s->nrows < NM_SS_MAXROW; k++) {
-		char full[96], hay[400];
-		if (s->filter[0]) {
-			if (nset_hidden(&s->c, k)) continue;
-			netman_config_fullname(k, full, sizeof full);
-			snprintf(hay, sizeof hay, "%s %s", full, netman_config_doc(k));
-			if (!nm__ss_match(hay, s->filter)) continue;
-		} else if (!nm__ss_on_tab(s, k, id)) continue;
-		if (!first[0]) snprintf(first, sizeof first, "%s", netman_config_section(k));
-		else if (strcmp(first, netman_config_section(k))) nsec = 1;
-		s->rows[s->nrows++] = k;
+	for (int c = 0; c < s->nvt; c++) {
+		int id = s->vt[c], head = -1, nsec = 0;
+		char first[32] = "";
+		for (int k = 0; k < NC_N && s->nrows < NM_SS_MAXROW - 1; k++) {
+			if (!nm__ss_in_view(s, k, id)) continue;
+			if (head < 0) { head = s->nrows; s->dot[s->nrows] = 0; s->rows[s->nrows++] = -1 - id; }
+			if (!first[0]) snprintf(first, sizeof first, "%s", netman_config_section(k));
+			else if (strcmp(first, netman_config_section(k))) nsec = 1;
+			s->dot[s->nrows] = 0;
+			s->rows[s->nrows++] = k;
+		}
+		if (head >= 0) for (int i = head + 1; i < s->nrows && s->rows[i] >= 0; i++) s->dot[i] = s->filter[0] || id == 0 || nsec;
 	}
-	s->dotted = s->filter[0] || id == 0 || nsec;
-	{
-		int sl = nm__ss_slot(s);
-		if (s->sel[sl] >= s->nrows) s->sel[sl] = s->nrows - 1;
-		if (s->sel[sl] < 0) s->sel[sl] = 0;
-	}
+	if (s->sel[0] >= s->nrows) s->sel[0] = s->nrows - 1;
+	if (s->sel[0] < 0) s->sel[0] = 0;
+	if (s->nrows && s->rows[s->sel[0]] < 0 && s->sel[0] + 1 < s->nrows) s->sel[0]++;   /* never rest on a header */
 }
 
 static void nm__ss_msg(nm_sset *s, int err, const char *fmt, ...)
@@ -92,14 +108,18 @@ static void nm__ss_msg(nm_sset *s, int err, const char *fmt, ...)
 	s->msgerr = err;
 }
 
+static int nm__ss_cur(const nm_sset *s);
+
 static void nm__ss_reload(nm_ui *u)
 {
 	nm_sset *s = &nm__ss;
 	char err[400];
+	int k = nm__ss_cur(s);
 	if (netman_config_load(&s->c, err, sizeof err)) { nm__ss_msg(s, 1, "%s", err); return; }
 	nm__apply_cfg(u);
 	nm__ss_tabs(s);
 	nm__ss_rows(s);
+	if (k >= 0) nm__ss_select_key(s, k);
 }
 
 static void nm__ss_open(nm_ui *u)
@@ -157,7 +177,7 @@ static void nm__ss_reset(nm_ui *u, int k)
 	else nm__ss_msg(s, 0, "%s reset to the default (%s)", full, netman_config_default(k));
 }
 
-static int nm__ss_cur(const nm_sset *s) { int sl = nm__ss_slot(s); return s->nrows && s->sel[sl] < s->nrows ? s->rows[s->sel[sl]] : -1; }
+static int nm__ss_cur(const nm_sset *s) { int sl = nm__ss_slot(s); return s->nrows && s->sel[sl] < s->nrows && s->rows[s->sel[sl]] >= 0 ? s->rows[s->sel[sl]] : -1; }
 
 /* enter / space / click on the selected row */
 static void nm__ss_act(nm_ui *u, int dir)
@@ -206,27 +226,54 @@ static void nm__ss_validate(nm_sset *s)   /* live message while typing */
 	else nm__ss_msg(s, 0, "valid");
 }
 
-static void nm__ss_move(nm_sset *s, int d, int rows)
+static void nm__ss_move(nm_sset *s, int d, int rows)   /* d settings down (up when negative); headers are stepped over */
 {
-	int sl = nm__ss_slot(s);
-	s->sel[sl] += d;
-	if (s->sel[sl] >= s->nrows) s->sel[sl] = s->nrows - 1;
-	if (s->sel[sl] < 0) s->sel[sl] = 0;
-	if (s->sel[sl] < s->top[sl]) s->top[sl] = s->sel[sl];
-	if (s->sel[sl] >= s->top[sl] + rows) s->top[sl] = s->sel[sl] - rows + 1;
-	if (s->top[sl] < 0) s->top[sl] = 0;
+	int step = d < 0 ? -1 : 1, left = d < 0 ? -d : d;
+	if (s->nrows && s->rows[s->sel[0]] < 0 && s->sel[0] + 1 < s->nrows) s->sel[0]++;
+	for (; left > 0; left--) {
+		int i = s->sel[0] + step;
+		while (i >= 0 && i < s->nrows && s->rows[i] < 0) i += step;
+		if (i < 0 || i >= s->nrows) break;
+		s->sel[0] = i;
+	}
+	if (s->sel[0] >= s->nrows) s->sel[0] = s->nrows - 1;
+	if (s->sel[0] < 0) s->sel[0] = 0;
+	{
+		int at = s->sel[0], from = at > 0 && s->rows[at - 1] < 0 ? at - 1 : at;   /* the header above the first setting scrolls into view with it */
+		if (from < s->top[0]) s->top[0] = from;
+		if (at >= s->top[0] + rows) s->top[0] = at - rows + 1;
+		if (s->top[0] < 0) s->top[0] = 0;
+	}
 	s->msg[0] = 0;
 }
 
 static int nm__ss_listrows(const nm_ui *u) { return u->h - 6 > 1 ? u->h - 6 : 1; }   /* rows 3 .. h-4 */
 
-static void nm__ss_tab(nm_ui *u, int to)
+static void nm__ss_refilter(const nm_ui *u, nm_sset *s, int keep)   /* the filter changed: rebuild; the cursor stays on key `keep` when it is still listed, else goes to the top */
+{
+	s->sel[0] = 0; s->top[0] = 0;
+	nm__ss_rows(s);
+	if (keep >= 0) nm__ss_select_key(s, keep);
+	nm__ss_move(s, 0, nm__ss_listrows(u));
+}
+
+static void nm__ss_cat(nm_ui *u, int dir)   /* h / l: the first setting of the previous / next category */
 {
 	nm_sset *s = &nm__ss;
-	if (!s->nvt) return;
-	s->filter[0] = 0;
-	s->tab = ((to % s->nvt) + s->nvt) % s->nvt;
-	nm__ss_rows(s);
+	int at = s->sel[0], h = at, to;
+	if (!s->nrows) return;
+	while (h > 0 && s->rows[h] >= 0) h--;
+	if (dir > 0) {
+		to = at + 1;
+		while (to < s->nrows && s->rows[to] >= 0) to++;
+		if (to >= s->nrows) to = 0;
+	} else if (at == h + 1) {
+		to = h - 1;
+		while (to > 0 && s->rows[to] >= 0) to--;
+		if (to < 0) { to = s->nrows - 1; while (to > 0 && s->rows[to] >= 0) to--; }
+	} else to = h;
+	s->sel[0] = to + 1 < s->nrows ? to + 1 : to;
+	s->top[0] = to;   /* the category starts at the top of the list */
 	nm__ss_move(s, 0, nm__ss_listrows(u));
 }
 
@@ -238,13 +285,10 @@ static void nm__ss_mouse(nm_ui *u)
 	if (m->b == 64 || m->b == 65) { nm__ss_move(s, m->b == 64 ? -3 : 3, rows); return; }
 	if ((m->b & 3) != 0 || (m->b & 32) || (m->b & 64) || m->rel) return;   /* plain left press only */
 	if (s->editing || s->typing) return;
-	if (m->y == 2) {
-		for (int i = 0; i < s->ntx; i++) if (m->x >= s->tx0[i] && m->x <= s->tx1[i]) { nm__ss_tab(u, s->tfirst + i); return; }
-		return;
-	}
+	if (m->y == 2) { int k = nm__ss_cur(s); s->typing = 1; s->filter[0] = 0; nm__ss_refilter(u, s, k); return; }   /* a click on the search bar starts a search */
 	if (m->y >= s->lrow0 && m->y < s->lrow0 + s->lrows) {
 		int idx = s->top[sl] + (m->y - s->lrow0);
-		if (idx >= s->nrows) return;
+		if (idx >= s->nrows || s->rows[idx] < 0) return;
 		if (idx == s->sel[sl]) nm__ss_act(u, 1);
 		else { s->sel[sl] = idx; s->msg[0] = 0; }
 	}
@@ -271,24 +315,23 @@ static void nm_sset_key(nm_ui *u, int key)
 		return;
 	}
 	if (s->typing) {
-		if (key == NM_K_ESC) { s->typing = 0; s->filter[0] = 0; nm__ss_rows(s); return; }
+		if (key == NM_K_ESC) { int k = nm__ss_cur(s); s->typing = 0; s->filter[0] = 0; nm__ss_refilter(u, s, k); return; }
 		if (key == NM_K_ENTER) { s->typing = 0; return; }
 		if (key == NM_K_BS) { size_t l = strlen(s->filter); if (l) s->filter[l - 1] = 0; }
 		else if (key >= 0x20 && key < 0x7f && strlen(s->filter) + 1 < sizeof s->filter) { size_t l = strlen(s->filter); s->filter[l] = (char)key; s->filter[l + 1] = 0; }
-		nm__ss_rows(s);
-		nm__ss_move(s, 0, rows);
+		nm__ss_refilter(u, s, -1);
 		return;
 	}
 	switch (key) {
-	case NM_K_ESC: if (s->filter[0]) { s->filter[0] = 0; nm__ss_rows(s); } break;
+	case NM_K_ESC: if (s->filter[0]) { int k = nm__ss_cur(s); s->filter[0] = 0; nm__ss_refilter(u, s, k); } break;
 	case 'j': case NM_K_DOWN: nm__ss_move(s, 1, rows); break;
 	case 'k': case NM_K_UP: nm__ss_move(s, -1, rows); break;
 	case NM_K_PGDN: nm__ss_move(s, rows, rows); break;
 	case NM_K_PGUP: nm__ss_move(s, -rows, rows); break;
 	case 'g': case NM_K_HOME: nm__ss_move(s, -1000, rows); break;
 	case 'G': case NM_K_END: nm__ss_move(s, 1000, rows); break;
-	case 'l': case NM_K_RIGHT: case NM_K_TAB: nm__ss_tab(u, s->tab + 1); break;
-	case 'h': case NM_K_LEFT: case NM_K_BTAB: nm__ss_tab(u, s->tab - 1); break;
+	case 'l': case NM_K_RIGHT: nm__ss_cat(u, 1); break;
+	case 'h': case NM_K_LEFT: nm__ss_cat(u, -1); break;
 	case NM_K_ENTER: case ' ': nm__ss_act(u, 1); break;
 	case '+': case '=': nm__ss_step(u, 1); break;
 	case '-': nm__ss_step(u, -1); break;
@@ -298,7 +341,7 @@ static void nm_sset_key(nm_ui *u, int key)
 		break;
 	}
 	case 'd': { int k = nm__ss_cur(s); if (k >= 0) nm__ss_reset(u, k); break; }
-	case '/': s->typing = 1; s->filter[0] = 0; nm__ss_rows(s); break;
+	case '/': { int k = nm__ss_cur(s); s->typing = 1; s->filter[0] = 0; nm__ss_refilter(u, s, k); break; }
 	default: break;
 	}
 }
@@ -314,32 +357,20 @@ static void nm_sset_render(const nm_ui *u, const nm_theme *t, FILE *o)
 	if (s->top[sl] < 0) s->top[sl] = 0;
 	/* row 1: title */
 	nm__tabbar(u, t, o);
-	/* row 2: tabs (scrolled so the current one is visible) or the search state */
+	/* row 2: the search bar */
 	nm__row_init(&r, w);
-	s->ntx = 0;
-	if (s->filter[0] || s->typing) {
+	{
+		int nkeys = 0;
+		for (int i = 0; i < n; i++) if (s->rows[i] >= 0) nkeys++;
 		nm__row_raw(&r, t->key);
-		nm__row_fmt(&r, -1, " / %s%s", s->filter, s->typing ? "_" : "");
-		nm__row_raw(&r, t->dim);
-		nm__row_fmt(&r, -1, "   %d match%s in all settings (esc clears)", n, n == 1 ? "" : "es");
-	} else {
-		int first = 0, used;
-		for (;;) {
-			used = 0;
-			for (int i = first; i <= s->tab; i++) used += nm__cells(nm__ss_tabname(s->vt[i])) + 3;
-			if (used <= w - (first > 0 ? 3 : 0) - 3 || first >= s->tab) break;
-			first++;
-		}
-		s->tfirst = first;
-		if (first > 0) { nm__row_raw(&r, t->dim); nm__row_add(&r, "< ", -1); nm__row_raw(&r, t->reset); }
-		for (int i = first; i < s->nvt; i++) {
-			int cw = nm__cells(nm__ss_tabname(s->vt[i])) + 2;
-			if (r.col + cw + (i + 1 < s->nvt ? 3 : 0) > w && i != s->tab) { nm__row_raw(&r, t->dim); nm__row_add(&r, ">", -1); nm__row_raw(&r, t->reset); break; }
-			if (s->ntx < NM_SS_MAXTAB) { s->tx0[s->ntx] = r.col + 1; s->tx1[s->ntx] = r.col + cw; s->ntx++; }
-			nm__row_raw(&r, i == s->tab ? t->tabsel : t->tab);
-			nm__row_fmt(&r, -1, " %s ", nm__ss_tabname(s->vt[i]));
-			nm__row_raw(&r, t->reset);
-			nm__row_add(&r, " ", -1);
+		if (s->filter[0] || s->typing) {
+			nm__row_fmt(&r, -1, " / %s%s", s->filter, s->typing ? "_" : "");
+			nm__row_raw(&r, t->dim);
+			nm__row_fmt(&r, -1, "   %d match%s (esc clears)", nkeys, nkeys == 1 ? "" : "es");
+		} else {
+			nm__row_add(&r, " / ", -1);
+			nm__row_raw(&r, t->dim);
+			nm__row_fmt(&r, -1, "search %d settings in %d sections   (h l: section)", nkeys, s->nvt);
 		}
 	}
 	nm__row_raw(&r, t->reset);
@@ -351,12 +382,18 @@ static void nm_sset_render(const nm_ui *u, const nm_theme *t, FILE *o)
 		for (int i = 0; i < rows; i++) {
 			int idx = s->top[sl] + i, row = 3 + i, sel_row = idx == s->sel[sl] && idx < n;
 			nm__row_init(&r, lw);
-			if (idx < n) {
+			if (idx < n && s->rows[idx] < 0) {   /* a category header: its name, then a rule to the edge */
+				nm__row_raw(&r, t->key);
+				nm__row_fmt(&r, -1, " %s ", nm__ss_tabname(-1 - s->rows[idx]));
+				nm__row_raw(&r, t->dim);
+				while (r.col < lw - 1) nm__row_add(&r, t->bx[4], 1);
+				nm__row_raw(&r, t->reset);
+			} else if (idx < n) {
 				int k = s->rows[idx], isb = nset_kind(k) == NSET_BOOL, vw;
 				char name[96], full[96], val[300], src[16];
 				const char *vs = netman_config_str(&s->c, k), *sc = nset_source(&s->c, k);
 				netman_config_fullname(k, full, sizeof full);
-				nm__fit(name, sizeof name, s->dotted ? full : netman_config_name(k), nw, t->ell);
+				nm__fit(name, sizeof name, s->dot[idx] ? full : netman_config_name(k), nw, t->ell);
 				if (sel_row) nm__row_raw(&r, t->sel);
 				if (isb) nm__row_fmt(&r, -1, " [%c] ", !strcmp(vs, "yes") ? 'x' : ' ');
 				else nm__row_add(&r, "     ", -1);
@@ -427,7 +464,7 @@ static void nm_sset_render(const nm_ui *u, const nm_theme *t, FILE *o)
 	if (s->editing) { nm__kb(&r, t, "enter", "save"); nm__kb(&r, t, "esc", "cancel"); }
 	else if (s->typing) { nm__kb(&r, t, "enter", "keep"); nm__kb(&r, t, "esc", "clear"); }
 	else {
-		static const nm__Key kk[] = { { "enter", "set" }, { "d", "default" }, { "/", "search" }, { "e", "edit" }, { "+-", "step" }, { "h/l", "page" } };
+		static const nm__Key kk[] = { { "enter", "set" }, { "d", "default" }, { "/", "search" }, { "e", "edit" }, { "+-", "step" }, { "h/l", "section" } };
 		for (unsigned i = 0; i < sizeof kk / sizeof *kk; i++) {
 			int need = nm__cells(kk[i].k) + 1 + nm__cells(kk[i].l) + 2;
 			if (r.col + need + 9 > w) break;

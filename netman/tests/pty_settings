@@ -26,21 +26,21 @@ infile() { for _ in $(seq 1 12); do grep -qE -- "$1" "$conf" && { ok; return; };
 notinfile() { sleep 0.5; grep -qE -- "$1" "$conf" && no "$2 (did not want /$1/ in the file)" "$(cat "$conf")" || ok; }
 keys() { $T send-keys -t t "$@"; sleep 0.5; }
 lit() { $T send-keys -l -t t "$1"; sleep 0.5; }
-start() { $T kill-server 2>/dev/null; $T -u new-session -d -s t -x "$1" -y "$2" "NETMAN_CONFIG=$conf LANG=C.UTF-8 TERM=xterm-256color $work/nm -tui; echo EXIT:\$?; sleep 30"; sleep 2; }
+start() { $T kill-server 2>/dev/null; sleep 0.5; $T -u new-session -d -s t -x "$1" -y "$2" "NETMAN_CONFIG=$conf LANG=C.UTF-8 TERM=xterm-256color $work/nm -tui; echo EXIT:\$?; sleep 30"; sleep 2; }
 
 fresh; start 100 26
 has "2 Settings" "Settings is a tab of its own"; hasnt "S settings" "no shortcut key for it in the footer"
 has "2s" "footer shows the refresh interval"; keys +; has "1s" "+ shortens the interval"; infile 'refresh_ms *= *1000' "the interval is saved"
 keys -; keys -; has "3s" "- lengthens it (1s -> 2s -> 3s)"; infile 'refresh_ms *= *3000' "saved again"
-keys 2; has "Modules" "Modules tab"; has "ssh.enabled" "module switches listed on Modules"
-hasnt "Tor " "no Tor tab while tor is off"
+keys 2; has "Modules" "Modules section"; has "ssh.enabled" "module switches listed on Modules"
+hasnt " Tor " "no Tor section while tor is off"; has "search" "the search bar is always there"; hasnt "Wi-Fi  Bluetooth" "no row of tabs: one list"
 # toggle ssh.enabled on: cursor to ssh.enabled
 keys /; lit "ssh.enabled"; keys Enter; has "[ ] ssh.enabled" "found by search, unchecked"
 keys Space; has "[x] ssh.enabled" "toggled on in the panel"; infile 'enabled *= *yes' "written to the file"; infile 'keep this comment' "comment kept"
 has "Access" "the Access tab appears in the tab bar once ssh is enabled"
-# the SSH tab lists its keys; select ssh_bin through the search
-for _ in 1 2 3 4 5 6 7 8; do snap | grep -q "known_hosts" && break; keys l; done
-has "known_hosts" "SSH tab lists its keys"
+# the SSH section lists its keys: l jumps section by section; select ssh_bin through the search
+keys Escape; for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do snap | grep -q "known_hosts" && break; keys l; done
+has "known_hosts" "the SSH section lists its keys"; has " SSH " "the section header"
 keys /; lit "ssh.ssh_bin"; keys Enter
 # inline edit with validation
 keys e; lit "relative/path"; has "absolute program path" "validation message while typing"
@@ -54,7 +54,7 @@ keys Escape; keys /; lit "nmapi.refresh"; keys Enter; keys +; has "restart neede
 keys 1; hasnt "Modules" "left the Settings tab"; keys BTab; has "Modules" "Settings tab reopened (last tab, shift-tab from the first)"
 click() { $T send-keys -l -t t $'\e[<0;'"$1;$2"'M'; sleep 0.3; $T send-keys -l -t t $'\e[<0;'"$1;$2"'m'; sleep 0.4; }
 $T send-keys -l -t t $'\e[<65;10;10M'; sleep 0.3; $T send-keys -l -t t $'\e[<64;10;10M'; sleep 0.3
-click 15 2; has "dhcp" "clicking the Network tab shows its rows"
+click 15 2; has "(esc clears)" "clicking the search bar starts a search"; keys Escape; keys /; lit "roaming.probe"; keys Enter; has "roaming.probe" "search finds the setting"; keys Escape; keys /; lit "roaming."; keys Enter
 click 20 6; notinfile 'probe *= *no' "the first click only selects the row"; click 20 6; infile 'probe *= *no' "clicking the selected row again toggles it"; has "[ ] roaming.probe" "checkbox updated"
 keys q; keys q; has "EXIT:0" "clean exit"
 # sizes
