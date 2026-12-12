@@ -73,7 +73,7 @@ keys /; keys Escape; keys /; keys g u e s t; has "/guest" "filter shown"; hasnt 
 keys Enter; keys /; keys Escape; has "Neighbour" "esc clears the filter"
 keys "?"; has "WI-FI" "help text"; has "BLUETOOTH" "help has the bluetooth section"; keys "Escape"; hasnt "WI-FI" "esc closes help"
 # --- Bluetooth
-keys 3; has "Headphones" "bt list"; has "AA:BB:CC:DD:EE:FF" "bt address"; has "CPT" "headphones flags"; has "-45 dBm" "bt rssi"
+keys 3; has "Headphones" "bt list"; has "AA:BB:CC:DD:EE:FF" "bt address"; has "CPT" "headphones flags"; has "-45 dBm" "bt rssi"; has "bat  80%" "bt battery in the row"; has "adapter on  2 paired  1 connected  3 known" "bt adapter stats in the header"
 keys j; keys i; has "details" "bt details"; has "battery" "bt battery"; has "A2DP" "bt profiles"; keys Escape
 keys Enter; log_has "dev_" "bt action sent"
 keys j; keys p; has "pairing PIN" "pair asks for a PIN"; keys Enter; log_has "dev_2 org.bluez.Device1.Pair" "bt pair"

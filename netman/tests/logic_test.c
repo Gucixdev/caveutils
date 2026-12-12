@@ -93,6 +93,15 @@ int main(void)
 		CHECK(n == 3 && !d[0].c && d[0].p && d[0].dbm == -60 && !strcmp(d[0].alias, "Fake Pad") && d[1].c && d[1].t && !strcmp(d[2].alias, "Phone") && d[2].dbm == 0, "bt: %d '%s'", n, d[0].alias);
 	}
 	{
+		nm_dev d[3]; nm_btstat s = {0};
+		n = nm_parse_bt("CPT 11:22:33:44:55:66  Headphones  -45 dBm\n--- 00:11:22:33:44:55  Phone    - dBm\n", d, 3);
+		CHECK(n == 2 && d[0].bat == -1 && d[1].bat == -1, "bt rows start without a battery reading");
+		n = nm_parse_btstats("stats powered=1 discovering=0 paired=2 connected=1 known=3\nbattery 11:22:33:44:55:66 80\nbattery 99:99:99:99:99:99 5\nbattery 00:11:22:33:44:55 250\nnoise\n", &s, d, 2);
+		CHECK(n == 1 && s.ok && s.powered && !s.disc && s.paired == 2 && s.conn == 1 && s.known == 3, "bt stats parsed");
+		CHECK(d[0].bat == 80 && d[1].bat == 100, "battery matched by address and clamped: %d %d", d[0].bat, d[1].bat);
+		CHECK(!nm_parse_btstats("stats powered=x\n", &s, d, 2), "a malformed stats line is ignored");
+	}
+	{
 		nm_vpn v[4];
 		n = nm_parse_vpn("office           wireguard  up\nhome             openvpn    down\nnetman vpn: junk\n", v, 4);
 		CHECK(n == 2 && v[0].up && !strcmp(v[1].kind, "openvpn") && !v[1].up, "vpn: %d", n);
@@ -113,7 +122,7 @@ int main(void)
 	u = mk(100, 24); render_text_u(&u, 0);
 	CHECK(has("[*]") && has("open") && has("WPA2") && has("802.1X") && has("WEP") && has("OPEN"), "ASCII markers and tags");
 	render_text_u(&u, 1);
-	CHECK(has("\xf0\x9f\x94\x92") && has("\xf0\x9f\x94\x93"), "unicode locks");
+	CHECK(has("[*]") && has("open") && !has("\xf0\x9f\x94\x92"), "text locks, no emoji");
 	nm_theme_make(&t, 1, NULL);
 	CHECK(strcmp(t.warn, t.dim) && strcmp(t.warn, t.ok), "open networks have their own warning colour");
 	{   /* filter: open only / secured only; sort: open first / secured first */

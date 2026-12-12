@@ -24,6 +24,7 @@ int netman_bt_power(int on);
 void netman_bt_set_pin(const char *pin);                             /* non-interactive: answer PIN/passkey prompts with it, accept confirmations */
 int netman_bt_agent(int seconds);                                    /* register as the default pairing agent for N seconds (<=0: until SIGINT) */
 int netman_bt_info(const char *name_or_mac);                         /* details of one device: address, class, RSSI, paired/trusted/connected, battery, profiles */
+int netman_bt_stats(void);                                           /* machine lines for the TUI: "stats powered=1 discovering=0 paired=N connected=N known=N" and "battery MAC PCT" per device that reports one */
 int netman_bt_adapter(void);                                         /* "key   value" lines of the adapter: address, name, powered, discoverable, pairable, discovering, paired / connected counts */
 int netman_bt_status(void);                                          /* "bt       adapter on, nothing connected" style lines */
 #ifdef __cplusplus
@@ -347,6 +348,31 @@ int netman_bt_adapter(void)
 	fprintf(NETMAN_OUT, "%-14s %s\n", "discovering", NB_YN("Discovering"));
 #undef NB_YN
 	fprintf(NETMAN_OUT, "%-14s %d paired, %d connected, %d known\n", "devices", paired, conn, known);
+	close(fd);
+	return 0;
+}
+
+int netman_bt_stats(void)
+{
+	int fd = netman_dbus_system_bus(), paired = 0, conn = 0, known = 0;
+	const char *ad, *v;
+	if (fd < 0) return 1;
+	if (netman_dbus_load_objects(fd, netman_bt__BZ) || !(ad = netman_dbus_first_path(netman_bt__ADP))) { fputs("bluetooth: bluez is not running or there is no adapter\n", NETMAN_ERR); close(fd); return 1; }
+	for (int i = 0; i < netman_dbus_nprops; i++) {
+		const char *path = netman_dbus_props[i].path;
+		if (strcmp(netman_dbus_props[i].iface, netman_bt__DEV) || *netman_dbus_props[i].key) continue;
+		known++;
+		if (!strcmp(netman_dbus_pget(path, netman_bt__DEV, "Paired") ?: "", "true")) paired++;
+		if (!strcmp(netman_dbus_pget(path, netman_bt__DEV, "Connected") ?: "", "true")) conn++;
+	}
+	fprintf(NETMAN_OUT, "stats powered=%d discovering=%d paired=%d connected=%d known=%d\n", !strcmp(netman_dbus_pget(ad, netman_bt__ADP, "Powered") ?: "", "true"),
+	        !strcmp(netman_dbus_pget(ad, netman_bt__ADP, "Discovering") ?: "", "true"), paired, conn, known);
+	for (int i = 0; i < netman_dbus_nprops; i++) {
+		const char *path = netman_dbus_props[i].path;
+		if (strcmp(netman_dbus_props[i].iface, netman_bt__DEV) || *netman_dbus_props[i].key) continue;
+		if ((v = netman_dbus_pget(path, "org.bluez.Battery1", "Percentage")) && netman_dbus_pget(path, netman_bt__DEV, "Address"))
+			fprintf(NETMAN_OUT, "battery %s %d\n", netman_dbus_pget(path, netman_bt__DEV, "Address"), atoi(v));
+	}
 	close(fd);
 	return 0;
 }

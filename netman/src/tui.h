@@ -26,7 +26,8 @@
 #define NM_MAXENT 96
 
 typedef struct { char name[96], sec[8], bssid[18], band[4]; int dbm, pct, chan, nbss, hidden, connected, known, autoc; } nm_net;   /* autoc: -1 unknown, 0 off, 1 on; dbm 0 = unknown */
-typedef struct { char addr[18], alias[64]; int c, p, t, dbm; } nm_dev;                                                          /* dbm 0 = no reading */
+typedef struct { char addr[18], alias[64]; int c, p, t, dbm, bat; } nm_dev;                                                      /* dbm 0 = no reading; bat -1 = no battery reading */
+typedef struct { int ok, powered, disc, paired, conn, known; } nm_btstat;                                                        /* ok 0 = not read yet */
 typedef struct { netman_if f; netman_ifstat st; int hasst; } nm_if;
 typedef struct { char name[48], kind[16], state[12], ep[80]; int up, active; long long hs, rx, tx; } nm_vpn;   /* up: state "up"; active: up or connecting; hs seconds since the handshake, -1 unknown; rx/tx -1 unknown */
 typedef struct { char kind[8], name[48], state[12], detail[132], prof[16]; int lvl; } nm_ent;   /* Links row: lvl 0 ok, 1 attention, 2 bad; prof = saved .ent profile it came from or "" */
@@ -54,7 +55,7 @@ enum { NM_SORT_SIGNAL, NM_SORT_NAME, NM_SORT_SECURED, NM_SORT_OPEN, NM_NSORT };
 typedef struct {
 	int tab, sel[NM_NTAB], top[NM_NTAB], loaded[NM_NTAB], en[NM_NTAB], w, h, mode, quit;
 	nm_net nets[NM_MAXNET]; int nnets;
-	nm_dev devs[NM_MAXDEV]; int ndevs;
+	nm_dev devs[NM_MAXDEV]; int ndevs; nm_btstat bts;
 	nm_if ifs[NETMAN_MAXIF]; int nifs; netman_metrics met;
 	nm_ent ents[NM_MAXENT]; int nent;
 	nm_vpn vpns[NM_MAXVPN]; int nvpn, ks;   /* ks: kill switch table loaded 1, absent 0, cannot tell -1 */
@@ -199,6 +200,24 @@ int nm_parse_known(const char *text, nm_net *o, int max)   /* `wifi known` outpu
 	return n;
 }
 
+int nm_parse_btstats(const char *text, nm_btstat *s, nm_dev *o, int n)   /* `bt stats` output: one "stats k=v ..." line, "battery MAC PCT" lines matched to the rows */
+{
+	char line[256];
+	int got = 0;
+	while (nm__next_line(&text, line, sizeof line)) {
+		if (!strncmp(line, "stats ", 6)) {
+			int a, b, c, d, e;
+			if (sscanf(line, "stats powered=%d discovering=%d paired=%d connected=%d known=%d", &a, &b, &c, &d, &e) != 5) continue;
+			s->ok = 1; s->powered = a; s->disc = b; s->paired = c; s->conn = d; s->known = e; got = 1;
+		} else if (!strncmp(line, "battery ", 8) && strlen(line) > 26 && line[25] == ' ') {
+			int pct = atoi(line + 26);
+			line[25] = 0;
+			for (int i = 0; i < n; i++) if (!strcmp(o[i].addr, line + 8)) o[i].bat = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+		}
+	}
+	return got;
+}
+
 int nm_parse_bt(const char *text, nm_dev *o, int max)   /* `bt list` output */
 {
 	char line[512];
@@ -212,6 +231,7 @@ int nm_parse_bt(const char *text, nm_dev *o, int max)   /* `bt list` output */
 		if (strcmp(line + l - 4, " dBm")) continue;
 		line[l - 4] = 0;
 		memset(e, 0, sizeof *e);
+		e->bat = -1;
 		e->c = line[0] == 'C'; e->p = line[1] == 'P'; e->t = line[2] == 'T';
 		memcpy(e->addr, line + 4, 17);
 		p = line + 23;
@@ -718,6 +738,7 @@ void nm_ui_render(const nm_ui *u, const nm_theme *t, FILE *o)
 		               : u->tab == NM_ETH ? " iface        state  speed    rx/s     tx/s  address / gateway" : nm__entlike(u) ? " kind    name               state     detail" : w >= 70 ? " profile              type      state     endpoint               handshake / transfer" : " profile       type      state";
 		if (u->tab == NM_WIFI) snprintf(f, sizeof f, " sort:%s%s%s%s ", sn[u->sortm], sf[u->secf], u->filter[0] ? " /" : "", u->filter);
 		else if (u->filter[0] || u->mode == NM_FILTER) snprintf(f, sizeof f, " /%s ", u->filter);
+		else if (u->tab == NM_BT && u->bts.ok) snprintf(f, sizeof f, " adapter %s%s  %d paired  %d connected  %d known ", u->bts.powered ? "on" : "off", u->bts.disc ? " scanning" : "", u->bts.paired, u->bts.conn, u->bts.known);
 		nm__row_raw(&r, t->head);
 		if (u->big && nt) { char bh[200]; snprintf(bh, sizeof bh, w >= 60 ? " all info  (I closes, j/k picks, PgUp/PgDn scrolls)" : " all info  (I closes)"); hd = bh; f[0] = 0; nm__row_add(&r, hd, -1); nm__row_pad(&r, w); nm__row_raw(&r, t->reset); goto hdr_done; }
 		nm__row_add(&r, hd, f[0] && w > nm__cells(f) + 20 ? w - nm__cells(f) : -1);
@@ -749,8 +770,9 @@ void nm_ui_render(const nm_ui *u, const nm_theme *t, FILE *o)
 			if (u->tab == NM_WIFI) nm__wifi_row(u, t, &r, &u->nets[idx[k]], selected, lw);
 			else if (u->tab == NM_BT) {
 				const nm_dev *e = &u->devs[idx[k]];
-				char nm[100], rs[16] = "";
-				if (e->dbm) snprintf(rs, sizeof rs, "%4d dBm ", e->dbm);
+				char nm[100], rs[24] = "";
+				if (e->bat >= 0) snprintf(rs, sizeof rs, "bat %3d%%  ", e->bat);
+				if (e->dbm) { size_t l = strlen(rs); snprintf(rs + l, sizeof rs - l, "%4d dBm ", e->dbm); }
 				nm__row_fmt(&r, -1, " %c%c%c  %s  ", e->c ? 'C' : '-', e->p ? 'P' : '-', e->t ? 'T' : '-', e->addr);
 				nm__fit(nm, sizeof nm, e->alias[0] ? e->alias : "?", lw - r.col - (int)strlen(rs) - 1, t->ell);
 				nm__row_add(&r, nm, -1);
@@ -996,6 +1018,12 @@ static int nm__c_connect_eap(const char *ssid, const char *ident, const char *pa
 	int rc = netman_wifi_connect_eap(ssid, ident, pass);
 	if (rc && netman_wifi_last_wrong_password()) fprintf(netman_err, "%s\n", NM_WRONGPW);
 	return rc;
+}
+
+static void nm__bt_stats(nm_ui *u)   /* adapter counters and per-device battery; a failure just leaves the old numbers */
+{
+	if (!NM_CALL(u, "bluetooth stats", netman_bt_stats())) nm_parse_btstats(nm__o(), &u->bts, u->devs, u->ndevs);
+	nm__cap_free();
 }
 
 static void nm__report(nm_ui *u, const char *what, int rc)
@@ -1307,6 +1335,7 @@ void nm_refresh(nm_ui *u)
 		if (rc) nm__report(u, "bluetooth", rc);
 		else { u->ndevs = nm_parse_bt(nm__o(), u->devs, NM_MAXDEV); u->msg[0] = 0; }
 		nm__cap_free();
+		if (!rc) nm__bt_stats(u);
 	} else if (u->tab == NM_ETH) {
 		nm__eth_refresh(u);
 	} else if (nm__entlike(u)) {
@@ -2091,6 +2120,7 @@ static void nm__ui_key0(nm_ui *u, int key)
 				if (rc) nm__report(u, "scan", rc);
 				else { u->ndevs = nm_parse_bt(nm__o(), u->devs, NM_MAXDEV); u->msg[0] = 0; }
 				nm__cap_free();
+				if (!rc) nm__bt_stats(u);
 				nm__refresh_status(u);
 				nm__clamp(u);
 			} else if (key == 'o') {
