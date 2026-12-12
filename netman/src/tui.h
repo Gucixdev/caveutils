@@ -1667,6 +1667,8 @@ static void nm__info_ent(nm_ui *u, const nm_ent *e, int full)
 		netman_lic l;
 		if (netman_lic_load(e->name, &l) == 0) {
 			nm__dlv(u, "holder", l.holder); nm__dlv(u, "licence kind", l.kind);
+			if (l.owner[0]) nm__dlv(u, "owner", l.owner);
+			if (l.cost > 0) { char c[48]; snprintf(c, sizeof c, "%.2f%s%s", l.cost, l.currency[0] ? " " : "", l.currency); nm__dlv(u, "cost", c); }
 			if (l.days == 99999) nm__dlv(u, "expires", "never"); else { char v[64]; snprintf(v, sizeof v, "%d day%s %s", l.days < 0 ? -l.days : l.days, (l.days == 1 || l.days == -1) ? "" : "s", l.days < 0 ? "ago" : "left"); nm__dlv(u, "expires in", v); }
 			nm__dlv(u, "warn window", netman_config_str(&nc_cfg, NC_LIC_WARN));
 		} else nm__dlv(u, "licence file", netman_nl_error());

@@ -690,8 +690,34 @@ static void t_licence(void)
 	CHECK(netman_lic_load("today", &l) == 0 && l.state == 1, "valid through its whole expiry day: state %d", l.state);
 	CHECK(netman_lic_load("forever", &l) == 0 && l.state == 0 && l.days == 99999);
 	CHECK(netman_lic_load("junk", &l) < 0 && netman_lic_load("../x", &l) < 0);
+	/* owner, cost, currency and the renewals budget */
+	snprintf(p, sizeof p, "%s/priced.lic", dir), put(p, "name=priced\nowner=ops\ncost=120\ncurrency=EUR\nexpires=2027-01-15\n");
+	snprintf(p, sizeof p, "%s/priced2.lic", dir), put(p, "name=priced2\ncost=99.50\ncurrency=EUR\nexpires=2026-12-01\n");
+	snprintf(p, sizeof p, "%s/usd.lic", dir), put(p, "name=usd\ncost=10\ncurrency=USD\nexpires=2027-02-01\n");
+	snprintf(p, sizeof p, "%s/far.lic", dir), put(p, "name=far\ncost=500\ncurrency=EUR\nexpires=2029-01-01\n");
+	snprintf(p, sizeof p, "%s/badcost.lic", dir), put(p, "name=badcost\ncost=-5\nexpires=2027-01-15\n");
+	snprintf(p, sizeof p, "%s/badcost2.lic", dir), put(p, "name=badcost2\ncost=12abc\nexpires=2027-01-15\n");
+	snprintf(p, sizeof p, "%s/badcur.lic", dir), put(p, "name=badcur\ncost=5\ncurrency=eur\nexpires=2027-01-15\n");
+	CHECK(netman_lic_load("priced", &l) == 0 && !strcmp(l.owner, "ops") && l.cost == 120 && !strcmp(l.currency, "EUR"), "owner %s cost %.2f %s", l.owner, l.cost, l.currency);
+	CHECK(netman_lic_load("priced2", &l) == 0 && l.cost == 99.5 && !l.owner[0], "99.50");
+	CHECK(netman_lic_load("ok", &l) == 0 && l.cost == 0 && !l.currency[0], "no cost given = 0");
+	CHECK(netman_lic_load("badcost", &l) < 0 && netman_lic_load("badcost2", &l) < 0 && netman_lic_load("badcur", &l) < 0, "bad cost / currency are refused");
+	{
+		netman_lic bl[3];
+		FILE *bf;
+		char bo[512];
+		netman_lic_load("priced", &bl[0]); netman_lic_load("priced2", &bl[1]); netman_lic_load("usd", &bl[2]);
+		bf = fmemopen(bo, sizeof bo, "w");
+		CHECK(netman_lic_budget(bf, bl, 3) == 3, "3 renewals due");
+		fclose(bf);
+		CHECK(has(bo, "due in the next 365 days: 3") && has(bo, "219.50 EUR") && has(bo, "10.00 USD"), "%s", bo);
+		netman_lic_load("far", &bl[0]);
+		bf = fmemopen(bo, sizeof bo, "w");
+		CHECK(netman_lic_budget(bf, bl, 1) == 0, "a licence 2 years away is not due");
+		fclose(bf);
+	}
 	f = fmemopen(out, sizeof out, "w");
-	CHECK(netman_lic_status(f) == 3, "expiring: soon, today; expired: old");
+	CHECK(netman_lic_status(f) == 4, "expiring: soon, today, priced2; expired: old");
 	fclose(f);
 	CHECK(has(out, "EXPIRED") && has(out, "EXPIRING") && has(out, "old") && has(out, "forever") && !has(out, "junk"), "%s", out);
 	g_now += 86400 * 2; /* today's licence is now past its day */

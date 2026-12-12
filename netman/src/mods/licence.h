@@ -1,7 +1,9 @@
 /* licence.h - licence/key store: licence files with expiry under /etc/netman/licences, `netman licence
  * status|renew`, renewal through a pluggable hook command, and WireGuard/VPN key rotation. Real .c: licence.c.
  *
- * Licence file NAME.lic (key = value):  name, holder, kind, expires = YYYY-MM-DD | never, key (opaque token).
+ * Licence file NAME.lic (key = value):  name, holder, kind, expires = YYYY-MM-DD | never, key (opaque token), and optional
+ * owner (who answers for the renewal), cost (the price of one term, a plain number such as 120 or 99.50) and currency (three
+ * capital letters). A cost needs no currency, but then it is summed apart from the priced ones.
  * It is valid through the whole of its expiry day (UTC). Renewal NEVER talks to a network itself: the configured hook
  * (a command, split on spaces, exec'd without a shell, given NAME CURRENT_PATH NEW_PATH) does that and must write the
  * new licence file at NEW_PATH. We then check it parses, names the same licence and expires later, and swap atomically,
@@ -18,7 +20,8 @@
 #include <time.h>
 
 typedef struct {
-	char name[64], holder[64], kind[24];
+	char name[64], holder[64], kind[24], owner[64], currency[4];
+	double cost;	/* price of one term; 0 = not given */
 	time_t expires; /* first second NOT valid (end of the expiry day); 0 = never */
 	int days;	/* whole days left (negative once expired); 99999 = never */
 	int state;	/* 0 valid, 1 expiring (inside warn window), 2 expired */
@@ -33,6 +36,7 @@ extern time_t (*netman_lic_now)(void);	/* tests override the clock */
 int netman_lic_parse(const char *text, netman_lic *l);	/* 0 or -EINVAL */
 int netman_lic_load(const char *name, netman_lic *l);
 int netman_lic_list(netman_lic *out, int max);		/* count; sorted by name */
+int netman_lic_budget(FILE *f, const netman_lic *l, int n);	/* prints "renewals due in 365 days: N, 120.00 EUR ..." when any is due; returns the count due */
 int netman_lic_status(FILE *f);				/* prints a table; returns the number expiring or expired */
 int netman_lic_renew(const char *name);
 

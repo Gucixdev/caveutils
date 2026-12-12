@@ -431,7 +431,7 @@ send a Wake\-on\-LAN magic packet out of IFACE. UDP broadcast to port 9. Setting
 expiry of SSH keys and certificates, GPG keys and licences (exit 1 when any needs attention). Read\-only. SSH: NAME.pub with a private NAME in keys.dir (WEAK when group or other can read it) and the Valid: window of NAME\-cert.pub (ssh\-keygen \-L). GPG: gpg \-\-list\-secret\-keys, subkeys too. Licences: the .lic files of licence.dir. Warns inside keys.warn_days.
 .TP
 .B netman licence status
-licences and their expiry (exit 1 when any expires soon or has). Files NAME.lic in licence.dir. Warns inside licence.warn_days.
+licences and their expiry (exit 1 when any expires soon or has). Files NAME.lic in licence.dir, optional keys owner, cost (price of one term) and currency (EUR). Warns inside licence.warn_days; the last line sums the renewals due in the next 365 days per currency.
 .TP
 .B netman licence renew NAME
 renew a licence through licence.renew_hook. The hook gets NAME CURRENT_PATH NEW_PATH and writes the new licence; netman checks it names the same licence and expires later, then swaps atomically and keeps NAME.lic.prev. netman itself never contacts a network.
@@ -549,7 +549,7 @@ USB / Bluetooth tethering: detection and share\-out. The share\-out uses its own
 the settings schema (src/settings.c) as commands: list, get, set, toggle, reset, check, a JSON API (\-\-dump\-api) and dmenu helpers (menu | dmenu | pick). The Settings tab of the TUI shows the same data. Writes go to ~/.config/netman/netman.conf only, atomically, comments kept.
 .TP
 .B licence
-licence files NAME.lic with expiry, the expiry check (exit 1 when anything expires soon), and hook\-driven renewal. Switched by licence.enabled.
+licence files NAME.lic with expiry, owner and cost, the expiry check and the renewals budget (exit 1 when anything expires soon), and hook\-driven renewal. Switched by licence.enabled.
 .TP
 .B key
 WireGuard key rotation (NAME.key in licence.dir). Switched by licence.enabled.

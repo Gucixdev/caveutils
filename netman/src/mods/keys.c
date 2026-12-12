@@ -216,8 +216,12 @@ int netman_keys_status(FILE *f)
 		if (lv[i].expires) { struct tm tm; time_t last = lv[i].expires - 86400; gmtime_r(&last, &tm); strftime(when, sizeof when, "%Y-%m-%d", &tm); }
 		fprintf(f, "%-4s %-26s %-8s expires %-10s ", "lic", lv[i].name, lv[i].state == 2 ? "EXPIRED" : lv[i].state == 1 ? "EXPIRING" : "valid", when);
 		if (lv[i].expires) fprintf(f, "(%d day%s %s)  ", lv[i].days < 0 ? -lv[i].days : lv[i].days, (lv[i].days == 1 || lv[i].days == -1) ? "" : "s", lv[i].days < 0 ? "ago" : "left");
-		fprintf(f, "%s\n", lv[i].holder);
+		fprintf(f, "%s", lv[i].holder);
+		if (lv[i].owner[0]) fprintf(f, "%sowner %s", lv[i].holder[0] ? "  " : "", lv[i].owner);
+		if (lv[i].cost > 0) fprintf(f, "  %.2f%s%s", lv[i].cost, lv[i].currency[0] ? " " : "", lv[i].currency);
+		fputc('\n', f);
 		if (lv[i].state) bad++;
 	}
+	if (nl > 0) netman_lic_budget(f, lv, nl);
 	return bad;
 }

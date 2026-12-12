@@ -4,6 +4,7 @@
 #include "netlink_priv.h"
 #include "netlink.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <stdlib.h>
@@ -56,6 +57,15 @@ int netman_lic_parse(const char *text, netman_lic *l)
 		if (!strcmp(k, "name")) nl_cpy(l->name, sizeof l->name, v);
 		else if (!strcmp(k, "holder")) nl_cpy(l->holder, sizeof l->holder, v);
 		else if (!strcmp(k, "kind")) nl_cpy(l->kind, sizeof l->kind, v);
+		else if (!strcmp(k, "owner")) nl_cpy(l->owner, sizeof l->owner, v);
+		else if (!strcmp(k, "cost")) {
+			char *end;
+			l->cost = strtod(v, &end);
+			if (!*v || *end || !(l->cost >= 0) || l->cost >= 1e9) { rc = LF("bad cost '%s' (want a plain number such as 120 or 99.50)", v); break; }
+		} else if (!strcmp(k, "currency")) {
+			if (*v && (strlen(v) != 3 || !isupper((unsigned char)v[0]) || !isupper((unsigned char)v[1]) || !isupper((unsigned char)v[2]))) { rc = LF("bad currency '%s' (want three capital letters, e.g. EUR)", v); break; }
+			nl_cpy(l->currency, sizeof l->currency, v);
+		}
 		else if (!strcmp(k, "expires")) {
 			if (lic__date(v, &l->expires) < 0) { rc = LF("bad expires '%s' (want YYYY-MM-DD or never)", v); break; }
 			have_exp = 1;
@@ -101,6 +111,26 @@ int netman_lic_list(netman_lic *out, int max)
 	qsort(out, c, sizeof *out, lic__cmp);
 	return c;
 }
+/* Renewals due inside the next 365 days (already expired ones included: they still have to be bought), the cost summed per currency. */
+int netman_lic_budget(FILE *f, const netman_lic *l, int n)
+{
+	char cur[8][4];
+	double sum[8];
+	int due = 0, nc = 0, i, j;
+	for (i = 0; i < n; i++) {
+		if (!l[i].expires || l[i].days >= 365) continue;
+		due++;
+		if (l[i].cost <= 0) continue;
+		for (j = 0; j < nc && strcmp(cur[j], l[i].currency); j++) {}
+		if (j == nc) { if (nc == 8) continue; memcpy(cur[nc], l[i].currency, 4), sum[nc++] = 0; }
+		sum[j] += l[i].cost;
+	}
+	if (!due) return 0;
+	fprintf(f, "renewals due in the next 365 days: %d", due);
+	for (j = 0; j < nc; j++) fprintf(f, "%s%.2f%s%s", j ? ", " : "  ", sum[j], cur[j][0] ? " " : "", cur[j]);
+	fputc('\n', f);
+	return due;
+}
 int netman_lic_status(FILE *f)
 {
 	static netman_lic v[64];
@@ -115,9 +145,12 @@ int netman_lic_status(FILE *f)
 		}
 		fprintf(f, "%-20s %-8s %-12s expires %-10s ", v[i].name, v[i].state == 2 ? "EXPIRED" : v[i].state == 1 ? "EXPIRING" : "valid", v[i].kind[0] ? v[i].kind : "-", when);
 		if (v[i].expires) fprintf(f, "(%d day%s %s)", v[i].days < 0 ? -v[i].days : v[i].days, (v[i].days == 1 || v[i].days == -1) ? "" : "s", v[i].days < 0 ? "ago" : "left");
+		if (v[i].owner[0]) fprintf(f, "  owner %s", v[i].owner);
+		if (v[i].cost > 0) fprintf(f, "  %.2f%s%s", v[i].cost, v[i].currency[0] ? " " : "", v[i].currency);
 		fputc('\n', f);
 		if (v[i].state) bad++;
 	}
+	netman_lic_budget(f, v, n);
 	return bad;
 }
 

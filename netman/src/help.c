@@ -72,7 +72,7 @@ static const struct { const char *group, *text; } nc_group_notes[] = {
 	{ "dot1x", "wired 802.1X: one wpa_supplicant per interface, profiles stored 0600. Switched by dot1x.enabled (off by default)." },
 	{ "tether", "USB / Bluetooth tethering: detection and share-out. The share-out uses its own nft table `inet netman_tether` (firewall.h replaces `inet netman`, so the two never clobber each other); an accept there cannot override a drop in another table, so a strict firewall must allow the downstream interface itself. Switched by tether.enabled (off by default)." },
 	{ "settings", "the settings schema (src/settings.c) as commands: list, get, set, toggle, reset, check, a JSON API (--dump-api) and dmenu helpers (menu | dmenu | pick). The Settings tab of the TUI shows the same data. Writes go to ~/.config/netman/netman.conf only, atomically, comments kept." },
-	{ "licence", "licence files NAME.lic with expiry, the expiry check (exit 1 when anything expires soon), and hook-driven renewal. Switched by licence.enabled." },
+	{ "licence", "licence files NAME.lic with expiry, owner and cost, the expiry check and the renewals budget (exit 1 when anything expires soon), and hook-driven renewal. Switched by licence.enabled." },
 	{ "key", "WireGuard key rotation (NAME.key in licence.dir). Switched by licence.enabled." },
 	{ "keys", "read-only expiry dates: SSH keys and certificates (keys.dir), GPG keys and subkeys (gpg --list-secret-keys) and the licences, in one table; exit 1 when any is expiring, expired or has a private key readable by others. The Links tab shows the same rows. Switched by keys.enabled." },
 	{ "wol", "Wake-on-LAN magic packet. Switched by link.enabled." },
