@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pty_mods - the SSH, Mesh, Bond and Tunnel tabs in the real TUI inside `unshare -Urn` (nothing outside is touched; ssh is never started).
+# pty_mods - the Access (ssh + mesh + keys + licences), Bond and Tunnel tabs in the real TUI inside `unshare -Urn` (nothing outside is touched; ssh is never started).
 # Checks: each tab exists only when its module is enabled, shows the mod's status rows read-only, 80x24 and 40x12 fit, clean exit.
 set -u
 self=$(readlink -f "$0"); cd "$(dirname "$self")" || exit 1
@@ -15,8 +15,8 @@ chmod 755 "$work"; mkdir -p "$work/ssh" "$work/mesh" "$work/tun"
 printf 'host = example.org\nuser = me\nport = 2222\n' >"$work/ssh/web.ssh"
 printf 'kind = gre\nlocal = 192.0.2.1\nremote = 192.0.2.2\n' >"$work/tun/g1.tun"
 printf 'kind = batman\nifaces = eth9\n' >"$work/mesh/lab.mesh"
-printf '[privileges]\nsudo = never\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = yes\n[ssh]\nenabled = yes\ndir = %s/ssh\nstate_dir = %s/st\n[mesh]\nenabled = yes\ndir = %s/mesh\n[bonding]\nenabled = yes\n[tunnel]\nenabled = yes\ndir = %s/tun\n' "$work" "$work" "$work" "$work" >"$work/c.conf"
-printf '[privileges]\nsudo = never\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = yes\n' >"$work/off.conf"
+printf '[privileges]\nsudo = never\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = yes\n[ssh]\nenabled = yes\ndir = %s/ssh\nstate_dir = %s/st\n[mesh]\nenabled = yes\ndir = %s/mesh\n[bonding]\nenabled = yes\n[tunnel]\nenabled = yes\ndir = %s/tun\n[keys]\nenabled = no\n[licence]\nenabled = no\n' "$work" "$work" "$work" "$work" >"$work/c.conf"
+printf '[privileges]\nsudo = never\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = yes\n[keys]\nenabled = no\n[licence]\nenabled = no\n' >"$work/off.conf"
 T="tmux -L nmmods"
 pass=0 fail=0
 ok() { pass=$((pass + 1)); }
@@ -28,17 +28,21 @@ keys() { $T send-keys -t t "$@"; sleep 0.6; }
 start() { $T kill-server 2>/dev/null; $T -u new-session -d -s t -x "$1" -y "$2" "NETMAN_CONFIG=$3 LANG=C.UTF-8 TERM=xterm-256color $work/nm -tui; echo EXIT:\$?; sleep 30"; sleep 2; }
 
 start 100 26 "$work/off.conf"
-has "1 Ethernet" "tabs present"; hasnt "SSH" "no SSH tab when ssh.enabled = no"; hasnt "Tunnel" "no Tunnel tab when tunnel.enabled = no"
+has "1 Ethernet" "tabs present"; hasnt "Access" "no Access tab while ssh, mesh, keys and licence are off"; hasnt "Tunnel" "no Tunnel tab when tunnel.enabled = no"
 start 100 26 "$work/c.conf"
-has "SSH" "SSH tab exists"; has "Mesh" "Mesh tab exists"; has "Bond" "Bond tab exists"; has "Tunnel" "Tunnel tab exists"
-keys 2; has "web" "ssh profile row"; has "example.org:2222" "ssh endpoint shown"
-keys 3; has "lab" "mesh profile row"; has "batman" "mesh kind shown"
-keys 4; has "no bonds" "empty bond tab says how to add one"
-keys 5; has "g1" "tunnel profile row"; has "gre" "tunnel kind shown"
+has "Access" "Access tab exists"; has "Bond" "Bond tab exists"; has "Tunnel" "Tunnel tab exists"
+keys 2; has "web" "ssh profile row"; has "example.org:2222" "ssh endpoint shown"; has "lab" "mesh profile row in the same tab"; has "batman" "mesh kind shown"
+keys 3; has "no bonds" "empty bond tab says how to add one"
+keys 4; has "g1" "tunnel profile row"; has "gre" "tunnel kind shown"
+# keys: an ssh key readable by others shows in the same tab, flagged weak (no real keys are read: keys.dir is a temp dir)
+mkdir -p "$work/sk"; printf 'PRIVATE\n' >"$work/sk/k1"; printf 'ssh-ed25519 AAAA test\n' >"$work/sk/k1.pub"; chmod 644 "$work/sk/k1"
+sed '/^\[keys\]/,/^enabled/d' "$work/c.conf" >"$work/k.conf"; printf '[keys]\nenabled = yes\ndir = %s/sk\n' "$work" >>"$work/k.conf"
+start 100 26 "$work/k.conf"
+keys 2; has "ssh:k1" "ssh key row in the Access tab"; has "weak" "key readable by others is flagged"; has "web" "profiles still listed beside the keys"
 for size in "80 24" "40 12"; do
 	set -- $size
 	start "$1" "$2" "$work/c.conf"
-	keys 5
+	keys 4
 	s=$(snap); w=$(awk '{ if (length($0) > m) m = length($0) } END { print m + 0 }' <<<"$s")
 	[ "$w" -le "$1" ] && ok || no "no row wider than $1 at $1x$2" "$s"
 	has "q quit" "keybar survives at $1x$2"

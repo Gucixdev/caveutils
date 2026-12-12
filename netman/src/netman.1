@@ -134,7 +134,7 @@ onion services: publish a local port as a .onion
 VPN profiles (WireGuard, OpenVPN, IPsec/IKEv2, L2TP, OpenConnect) and their state
 .TP
 .B netman ssh status
-SSH profiles and connections: state, user@host:port, reconnects. Rows: NAME up|connecting|down user@host:port. The same list is the SSH tab.
+SSH profiles and connections: state, user@host:port, reconnects. Rows: NAME up|connecting|down user@host:port. The same list is part of the Access tab.
 .TP
 .B netman ssh save NAME host=H [user=U key=PATH jump=J1,J2 port=N forward=L:... keepalive=N control=yes reconnect=yes tun=L:R strict=yes|accept\-new]
 create or change an SSH profile. Forwards: forward=L:8080:db:5432 (local), R:9000:localhost:22 (remote), D:1080 (SOCKS); repeat forward= up to 8 times. strict accepts only yes or accept\-new: netman never turns host key checking off, and a profile that asks for it is refused. Stored as NAME.ssh.
@@ -170,7 +170,7 @@ run a command over the profile's ControlMaster
 delete a profile (stop it first)
 .TP
 .B netman mesh status
-mesh profiles: state, kind, device, peers handshaked/total. The same list is the Mesh tab.
+mesh profiles: state, kind, device, peers handshaked/total. The same list is part of the Access tab.
 .TP
 .B netman mesh save NAME kind=batman ifaces=A,B | kind=wg self=NODE [k=v...]
 create or change a mesh profile. batman: ifaces orig_interval gw_mode hop_penalty mtu addr. wg: self port prefix keepalive key addr. Stored as NAME.mesh.
@@ -598,9 +598,12 @@ VPN
   States: up, down, connecting, failed; locked = unreadable (run as root), untrusted = file must be root/self
   owned and not group/world writable. Creating tunnels needs root: with VPN profiles present the TUI asks sudo.
 LINKS (only while one of bridge / vlan / route / link / dot1x / tether is enabled)
-  read\-only status: bonds, bridges, vlans, uplinks (ECMP), tethering (when tether.enabled) and licences
-  (when licence.enabled), from the saved .ent profiles and the live kernel state;  i  details of the selected
-  row;  I  the same plus the raw profile text. Changes are made with  netman bridge|vlan|route|link|dot1x|tether ... / licence ... / key ...
+  read\-only status: bonds, bridges, vlans, uplinks (ECMP) and tethering (when tether.enabled), from the saved .ent
+  profiles and the live kernel state;  i  details of the selected row;  I  the same plus the raw profile text.
+  Changes are made with  netman bridge|vlan|route|link|dot1x|tether ...
+ACCESS (while ssh, mesh, keys or licence is enabled)
+  one read\-only list: ssh profiles and mesh networks, the expiry of SSH keys, SSH certificates and GPG keys, and the
+  licences with owner and cost;  i  details of the selected row. Same data as  netman ssh status | mesh status | keys status.
 SETTINGS (its own tab, last in the tab bar: every netman.conf key, same data as `netman settings`)
   tabs: Modules (the on/off switch of every module) then one tab per area; a module's tab exists only while it is enabled
   j k move;  h l change page;  tab / shift\-tab / 1\-5 change the main tab;  / search all settings;  esc clears the search;  q quit
@@ -746,7 +749,7 @@ Command (split on spaces, no shell) run by `licence renew NAME`: gets NAME CURRE
 Command run after `key rotate NAME`: gets NAME NEW_PUBKEY; failing restores the old key. Default: . Acting on it needs root. Panel tab: Licence.
 .TP
 .B licence.enabled
-Licence files, expiry check, renewal hook and WireGuard key rotation: the licence and key commands, the licence line in the Links tab. Default: yes. Acting on it needs root. Panel tab: Licence.
+Licence files, expiry check, renewal hook and WireGuard key rotation: the licence and key commands, the licence rows in the Access tab. Default: yes. Acting on it needs root. Panel tab: Licence.
 .TP
 .B keys.dir
 Directory of the SSH keys and certificates (NAME.pub with a private NAME beside it, NAME\-cert.pub). Read\-only. Default: ~/.ssh. Panel tab: Keys.
@@ -755,7 +758,7 @@ Directory of the SSH keys and certificates (NAME.pub with a private NAME beside 
 `keys status` flags an SSH certificate or GPG key expiring within this many days. Default: 30. Panel tab: Keys.
 .TP
 .B keys.enabled
-Expiry dates of SSH keys and certificates and of GPG keys (read\-only): the keys status command and the key rows in the Links tab. GPG keys come from `gpg \-\-list\-secret\-keys`; no gpg binary, no rows. Default: yes. Panel tab: Keys.
+Expiry dates of SSH keys and certificates and of GPG keys (read\-only): the keys status command and the key rows in the Access tab. GPG keys come from `gpg \-\-list\-secret\-keys`; no gpg binary, no rows. Default: yes. Panel tab: Keys.
 .TP
 .B tether.enabled
 USB / Bluetooth tethering detection and share\-out: `netman tether`, tether profile adds, the tether rows in the Links tab. Off by default: sharing changes firewall and forwarding. Default: no. Acting on it needs root. Panel tab: Links.
@@ -809,7 +812,7 @@ obfs4 pluggable transport binary, used when an obfs4 bridge is set. Default: /us
 Snowflake pluggable transport binary, used when a snowflake bridge is set. Default: /usr/bin/snowflake\-client. Restart needed. Acting on it needs root. Panel tab: Tor.
 .TP
 .B ssh.enabled
-SSH profiles and tunnels (`netman ssh ...`, the SSH tab). Off by default. Runs your ssh binary; host key checking is never turned off. Default: no. Panel tab: SSH.
+SSH profiles and tunnels (`netman ssh ...`, the Access tab). Off by default. Runs your ssh binary; host key checking is never turned off. Default: no. Panel tab: SSH.
 .TP
 .B ssh.dir
 Profiles NAME.ssh (host, user, key, jump hosts, forwards, keepalive, reconnect). Default: /etc/netman/ssh. Panel tab: SSH.
@@ -830,7 +833,7 @@ Absolute path of ssh\-keyscan, used by `ssh hostkey`. Empty = from PATH. Default
 Absolute path of ssh\-keygen, used for fingerprints (\-lf). Empty = from PATH. Default: . Panel tab: SSH.
 .TP
 .B mesh.enabled
-Mesh networks (`netman mesh ...`, the Mesh tab): batman\-adv and a WireGuard full mesh. Off by default: it creates links. Default: no. Acting on it needs root. Panel tab: Mesh.
+Mesh networks (`netman mesh ...`, the Access tab): batman\-adv and a WireGuard full mesh. Off by default: it creates links. Default: no. Acting on it needs root. Panel tab: Mesh.
 .TP
 .B mesh.dir
 Profiles NAME.mesh, peer lists NAME.peers and private keys NAME.key (mode 0600). Default: /etc/netman/mesh. Acting on it needs root. Panel tab: Mesh.

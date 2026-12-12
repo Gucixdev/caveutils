@@ -67,6 +67,8 @@ static int nc_enabled(const char *module)
 {
 	static const struct { const char *m; int k; } t[] = { { "wifi", NC_WIFI_ENABLED }, { "bluetooth", NC_BT_ENABLED }, { "net", NC_NET_ENABLED }, { "roaming", NC_ROAM_ENABLED }, { "vpn", NC_VPN_ENABLED }, { "firewall", NC_FW_ENABLED }, { "metrics", NC_METRICS_ENABLED }, { "bridge", NC_BRIDGE_ENABLED }, { "vlan", NC_VLAN_ENABLED }, { "route", NC_ROUTE_ENABLED }, { "link", NC_LINK_ENABLED }, { "dot1x", NC_DOT1X_ENABLED }, { "licence", NC_LICENCE_ENABLED }, { "keys", NC_KEYS_ENABLED }, { "tether", NC_TETHER_ENABLED }, { "wireguard", NC_WG_ENABLED }, { "nmapi", NC_NMAPI_ENABLED }, { "tor", NC_TOR_ENABLED }, { "ssh", NC_SSH_ENABLED }, { "mesh", NC_MESH_ENABLED }, { "bonding", NC_BOND_ENABLED }, { "tunnel", NC_TUN_ENABLED } };
 	if (!module) return 1;
+	if (!strcmp(module, "access"))   /* pseudo module: the Access tab (ssh, mesh, keys, licences) exists while any of them is on */
+		return netman_config_bool(&nc_cfg, NC_SSH_ENABLED) || netman_config_bool(&nc_cfg, NC_MESH_ENABLED) || netman_config_bool(&nc_cfg, NC_LICENCE_ENABLED) || netman_config_bool(&nc_cfg, NC_KEYS_ENABLED);
 	if (!strcmp(module, "links"))   /* pseudo module: the Links tab exists while any of the modules it shows is on */
 		return netman_config_bool(&nc_cfg, NC_BRIDGE_ENABLED) || netman_config_bool(&nc_cfg, NC_VLAN_ENABLED) || netman_config_bool(&nc_cfg, NC_ROUTE_ENABLED) ||
 		       netman_config_bool(&nc_cfg, NC_LINK_ENABLED) || netman_config_bool(&nc_cfg, NC_DOT1X_ENABLED) || netman_config_bool(&nc_cfg, NC_TETHER_ENABLED);
@@ -846,7 +848,7 @@ static const nc_cmd nc_table[] = {
 	{ "tor exit", "CC|off", h_tor, R_YES, "tor", "force the exit country (strict)", "" },
 	{ "tor hs", "add NAME PORT HOST:PORT | list | del NAME", h_tor, R_YES, "tor", "onion services: publish a local port as a .onion", "" },
 	{ "vpn list", "", h_vpn, R_NO, "vpn", "VPN profiles (WireGuard, OpenVPN, IPsec/IKEv2, L2TP, OpenConnect) and their state", "" },
-	{ "ssh status", "", h_ssh, R_NO, "ssh", "SSH profiles and connections: state, user@host:port, reconnects", "Rows: NAME up|connecting|down user@host:port. The same list is the SSH tab." },
+	{ "ssh status", "", h_ssh, R_NO, "ssh", "SSH profiles and connections: state, user@host:port, reconnects", "Rows: NAME up|connecting|down user@host:port. The same list is part of the Access tab." },
 	{ "ssh save", "NAME host=H [user=U key=PATH jump=J1,J2 port=N forward=L:... keepalive=N control=yes reconnect=yes tun=L:R strict=yes|accept-new]", h_ssh, R_YES, "ssh", "create or change an SSH profile", "Forwards: forward=L:8080:db:5432 (local), R:9000:localhost:22 (remote), D:1080 (SOCKS); repeat forward= up to 8 times. strict accepts only yes or accept-new: netman never turns host key checking off, and a profile that asks for it is refused. Stored as NAME.ssh." },
 	{ "ssh show", "NAME", h_ssh, R_NO, "ssh", "print a profile", "" },
 	{ "ssh argv", "NAME", h_ssh, R_NO, "ssh", "print the exact ssh command line a profile runs (nothing is started)", "" },
@@ -858,7 +860,7 @@ static const nc_cmd nc_table[] = {
 	{ "ssh check", "NAME", h_ssh, R_NO, "ssh", "is the ControlMaster alive (ssh -O check)", "" },
 	{ "ssh exec", "NAME COMMAND...", h_ssh, R_NO, "ssh", "run a command over the profile's ControlMaster", "" },
 	{ "ssh del", "NAME", h_ssh, R_YES, "ssh", "delete a profile (stop it first)", "" },
-	{ "mesh status", "", h_mesh, R_NO, "mesh", "mesh profiles: state, kind, device, peers handshaked/total", "The same list is the Mesh tab." },
+	{ "mesh status", "", h_mesh, R_NO, "mesh", "mesh profiles: state, kind, device, peers handshaked/total", "The same list is part of the Access tab." },
 	{ "mesh save", "NAME kind=batman ifaces=A,B | kind=wg self=NODE [k=v...]", h_mesh, R_YES, "mesh", "create or change a mesh profile", "batman: ifaces orig_interval gw_mode hop_penalty mtu addr. wg: self port prefix keepalive key addr. Stored as NAME.mesh." },
 	{ "mesh show", "NAME", h_mesh, R_NO, "mesh", "print a profile", "" },
 	{ "mesh init", "NAME", h_mesh, R_YES, "mesh", "generate this node's WireGuard private key (mode 0600) and print the public key; never overwrites", "" },

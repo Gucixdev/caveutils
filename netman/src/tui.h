@@ -46,7 +46,7 @@ typedef struct {
 
 typedef struct { char key[96]; signed char v[8]; int n; } nm_hist;   /* last signal readings of one network */
 
-enum { NM_WIFI, NM_ETH, NM_BT, NM_VPN, NM_ENT, NM_TOR, NM_SSH, NM_MESH, NM_BOND, NM_TUN, NM_SET, NM_NTAB };   /* NM_SET (Settings) is always the last tab */
+enum { NM_WIFI, NM_ETH, NM_BT, NM_VPN, NM_ENT, NM_TOR, NM_ACC, NM_BOND, NM_TUN, NM_SET, NM_NTAB };   /* NM_SET (Settings) is always the last tab */
 enum { NM_NORMAL, NM_FILTER, NM_PROMPT, NM_CONFIRM, NM_HELP, NM_WPS, NM_INFO };
 enum { NM_K_UP = 0x101, NM_K_DOWN, NM_K_RIGHT, NM_K_LEFT, NM_K_BTAB, NM_K_PGUP, NM_K_PGDN, NM_K_HOME, NM_K_END, NM_K_TAB = 9, NM_K_ENTER = 13, NM_K_ESC = 27, NM_K_BS = 127 };
 enum { NM_SORT_SIGNAL, NM_SORT_NAME, NM_SORT_SECURED, NM_SORT_OPEN, NM_NSORT };
@@ -322,14 +322,14 @@ void nm_theme_make(nm_theme *t, int unicode, const char *name)
 }
 
 /* the Tor tab shows its status as read-only rows in the same list as the Links tab */
-static int nm__entlike(const nm_ui *u) { return u->tab >= NM_ENT && u->tab < NM_SET; }   /* Links, Tor, SSH, Mesh, Bond, Tunnel share the row list */
+static int nm__entlike(const nm_ui *u) { return u->tab >= NM_ENT && u->tab < NM_SET; }   /* Links, Tor, Access (ssh, mesh, keys, licences), Bond, Tunnel share the row list */
 void nm_ui_init(nm_ui *u, int w, int h)
 {
 	memset(u, 0, sizeof *u);
 	u->w = w < 20 ? 20 : w;
 	u->h = h < 6 ? 6 : h;
 	for (int i = 0; i < NM_NTAB; i++) u->en[i] = 1;
-	u->en[NM_ENT] = 0; u->en[NM_TOR] = 0; u->en[NM_SSH] = 0; u->en[NM_MESH] = 0; u->en[NM_BOND] = 0; u->en[NM_TUN] = 0;                      /* the Links tab exists only while one of the link modules is enabled (nc_tui) */
+	u->en[NM_ENT] = 0; u->en[NM_TOR] = 0; u->en[NM_ACC] = 0; u->en[NM_BOND] = 0; u->en[NM_TUN] = 0;                      /* the Links tab exists only while one of the link modules is enabled (nc_tui) */
 	u->rssi_good = -55; u->rssi_ok = -65; u->rssi_weak = -75;
 	u->hdr.score = -1; u->ks = -1;
 	u->refresh_ms = 2000;
@@ -435,7 +435,7 @@ static int nm__tabs(const nm_ui *u, int *out) { int n = 0; for (int i = 0; i < N
 
 static const char *nm__tabname(int i, int shortn)
 {
-	static const char *full[] = { "Wi-Fi", "Ethernet/IP", "Bluetooth", "VPN", "Links", "Tor", "SSH", "Mesh", "Bond", "Tunnel", "Settings" }, *sh[] = { "Wi-Fi", "Eth", "BT", "VPN", "Link", "Tor", "SSH", "Mesh", "Bond", "Tun", "Set" };
+	static const char *full[] = { "Wi-Fi", "Ethernet/IP", "Bluetooth", "VPN", "Links", "Tor", "Access", "Bond", "Tunnel", "Settings" }, *sh[] = { "Wi-Fi", "Eth", "BT", "VPN", "Link", "Tor", "Acc", "Bond", "Tun", "Set" };
 	return shortn ? sh[i] : full[i];
 }
 
@@ -795,7 +795,7 @@ void nm_ui_render(const nm_ui *u, const nm_theme *t, FILE *o)
 		} else if (i == 0 && n == 0) {
 			nm__row_raw(&r, t->dim);
 			if (u->tab == NM_VPN && u->loaded[NM_VPN] && !u->filter[0]) nm__row_fmt(&r, -1, "  no VPN profiles in %s", u->vpndir);
-			else if (nm__entlike(u) && u->loaded[u->tab] && !u->filter[0]) nm__row_add(&r, u->tab == NM_TOR ? "  tor: no status (netman tor status)" : u->tab == NM_SSH ? "  no ssh profiles (netman ssh save NAME host=...)" : u->tab == NM_MESH ? "  no mesh profiles (netman mesh save NAME kind=...)" : u->tab == NM_BOND ? "  no bonds (netman bond add NAME SLAVE...)" : u->tab == NM_TUN ? "  no tunnels (netman tunnel save NAME kind=...)" : "  no bonds, bridges, vlans, uplinks or licences (netman ent save ...)", -1);
+			else if (nm__entlike(u) && u->loaded[u->tab] && !u->filter[0]) nm__row_add(&r, u->tab == NM_TOR ? "  tor: no status (netman tor status)" : u->tab == NM_ACC ? "  no ssh or mesh profiles, keys or licences (netman ssh save NAME host=..., netman keys status)" : u->tab == NM_BOND ? "  no bonds (netman bond add NAME SLAVE...)" : u->tab == NM_TUN ? "  no tunnels (netman tunnel save NAME kind=...)" : "  no bonds, bridges, vlans or uplinks (netman ent save ...)", -1);
 			else nm__row_add(&r, u->filter[0] || u->secf ? "  nothing matches the filter" : u->loaded[u->tab] ? "  nothing found" : "  loading...", -1);
 		} else if (n == 0 && i <= 3 && u->tab == NM_VPN && u->loaded[NM_VPN] && !u->filter[0]) {
 			static const char *const hint[] = { "", "  import one:  netman vpn import FILE   (WireGuard .conf / OpenVPN .ovpn)", "  or copy it there yourself (root-owned, mode 0600)", "  other directory: env NETMAN_VPN_CONF_DIR" };
@@ -1053,7 +1053,7 @@ static void nm__eth_refresh(nm_ui *u)
 
 /* ---- Links tab: read-only rows from the saved .ent profiles, the live kernel state and the licence store ---- */
 
-static const char *const nm__ent_order[] = { "bond", "bridge", "vlan", "uplink", "tether", "licence", "key" };
+static const char *const nm__ent_order[] = { "bond", "bridge", "vlan", "uplink", "tether" };
 
 static void nm__ent_add(nm_ui *u, const char *kind, const char *name, const char *state, int lvl, const char *prof, const char *fmt, ...)
 {
@@ -1116,7 +1116,6 @@ static void nm__ent_dev_row(nm_ui *u, const char *kind, const char *name, const 
 static void nm__status_rows(nm_ui *u, const char *kind, char *buf)
 {
 	char *sv = NULL;
-	u->nent = 0;
 	if (buf)
 		for (char *ln = strtok_r(buf, "\n", &sv); ln; ln = strtok_r(NULL, "\n", &sv)) {
 			char key[40]; size_t k = strcspn(ln, " ");
@@ -1135,20 +1134,63 @@ static void nm__tor_refresh(nm_ui *u)
 	FILE *m = open_memstream(&buf, &bl);
 	nc_tor_cfg(&c);
 	if (m) { c.out = m; c.err = m; netman_tor_status(&c); fclose(m); }
+	u->nent = 0;
 	nm__status_rows(u, "tor", buf);
 	free(buf);
 	u->loaded[NM_TOR] = 1;
+}
+/* the Access tab: ssh and mesh profiles, key expiry, licences - one list, read-only */
+static void nm__acc_rows(nm_ui *u)
+{
+	if (nc_enabled("licence")) {
+		netman_lic l[32];
+		int nl = netman_lic_list(l, 32);
+		for (int i = 0; i < nl; i++) {
+			char when[40];
+			struct tm tm;
+			time_t ex = l[i].expires;
+			if (ex) { ex -= 1; gmtime_r(&ex, &tm); strftime(when, sizeof when, "%Y-%m-%d", &tm); } else snprintf(when, sizeof when, "never");
+			nm__ent_add(u, "licence", l[i].name, l[i].state == 2 ? "expired" : l[i].state == 1 ? "expiring" : "valid", l[i].state == 2 ? 2 : l[i].state == 1 ? 1 : 0, "", "%s%s%s  expires %s%s", l[i].holder, l[i].holder[0] ? "  " : "", l[i].kind, when, l[i].days == 99999 ? "" : l[i].days < 0 ? "  (expired)" : "");
+		}
+	}
+	if (nc_enabled("keys")) {
+		static netman_kexp kx[128];
+		int nk = netman_keys_list(kx, 128);
+		for (int i = 0; i < nk; i++) {
+			char nm[64], when[40];
+			struct tm tm;
+			time_t ex = kx[i].expires - 1;
+			if (kx[i].expires) { localtime_r(&ex, &tm); strftime(when, sizeof when, "%Y-%m-%d", &tm); } else snprintf(when, sizeof when, "never");
+			snprintf(nm, sizeof nm, "%s:%s", kx[i].kind, kx[i].name);
+			nm__ent_add(u, "key", nm, kx[i].state == 2 ? "expired" : kx[i].state == 1 ? "expiring" : kx[i].state == 3 ? "weak" : "valid", kx[i].state == 2 ? 2 : kx[i].state ? 1 : 0, "", "%s  expires %s", kx[i].detail, when);
+		}
+	}
 }
 static void nm__mod_refresh(nm_ui *u)
 {
 	char *buf = NULL; size_t bl = 0;
 	FILE *m = open_memstream(&buf, &bl);
-	const char *kind = u->tab == NM_SSH ? "ssh" : u->tab == NM_MESH ? "mesh" : u->tab == NM_BOND ? "bond" : "tunnel";
+	const char *kind = u->tab == NM_BOND ? "bond" : "tunnel";
 	nc_mod_globals();
+	u->nent = 0;
+	if (u->tab == NM_ACC) {
+		if (m) fclose(m);   /* the stream opened above is for the single-module tabs */
+		free(buf);
+		for (int pass = 0; pass < 2; pass++) {
+			const char *mod = pass ? "mesh" : "ssh";
+			buf = NULL; bl = 0;
+			if (!nc_enabled(mod) || !(m = open_memstream(&buf, &bl))) continue;
+			if (pass) netman_mesh_status(m); else { netman_ssh_cfg c; nc_ssh_cfg(&c); netman_ssh_status(&c, m); }
+			fclose(m);
+			nm__status_rows(u, mod, buf);
+			free(buf);
+		}
+		nm__acc_rows(u);
+		u->loaded[u->tab] = 1;
+		return;
+	}
 	if (m) {
-		if (u->tab == NM_SSH) { netman_ssh_cfg c; nc_ssh_cfg(&c); netman_ssh_status(&c, m); }
-		else if (u->tab == NM_MESH) netman_mesh_status(m);
-		else if (u->tab == NM_BOND) netman_bond_status(m);
+		if (u->tab == NM_BOND) netman_bond_status(m);
 		else netman_tunnel_status(m);
 		fclose(m);
 	}
@@ -1159,7 +1201,7 @@ static void nm__mod_refresh(nm_ui *u)
 static void nm__ent_refresh(nm_ui *u)
 {
 	if (u->tab == NM_TOR) { nm__tor_refresh(u); return; }
-	if (u->tab >= NM_SSH) { nm__mod_refresh(u); return; }
+	if (u->tab >= NM_ACC) { nm__mod_refresh(u); return; }
 	char names[64][64];
 	int k = netman_nl_list(names, 64);
 	netman_if t[NETMAN_MAXIF];
@@ -1203,29 +1245,6 @@ static void nm__ent_refresh(nm_ui *u)
 			if (nm__ent_has(u, "tether", d[i].ifn)) continue;
 			st = nm__ent_link(d[i].ifn, &lvl);
 			nm__ent_add(u, "tether", d[i].ifn, st, lvl, "", "%s %s  (detected)", d[i].kind, d[i].driver);
-		}
-	}
-	if (nc_enabled("licence")) {
-		netman_lic l[32];
-		int nl = netman_lic_list(l, 32);
-		for (int i = 0; i < nl; i++) {
-			char when[40];
-			struct tm tm;
-			time_t ex = l[i].expires;
-			if (ex) { ex -= 1; gmtime_r(&ex, &tm); strftime(when, sizeof when, "%Y-%m-%d", &tm); } else snprintf(when, sizeof when, "never");
-			nm__ent_add(u, "licence", l[i].name, l[i].state == 2 ? "expired" : l[i].state == 1 ? "expiring" : "valid", l[i].state == 2 ? 2 : l[i].state == 1 ? 1 : 0, "", "%s%s%s  expires %s%s", l[i].holder, l[i].holder[0] ? "  " : "", l[i].kind, when, l[i].days == 99999 ? "" : l[i].days < 0 ? "  (expired)" : "");
-		}
-	}
-	if (nc_enabled("keys")) {
-		static netman_kexp kx[128];
-		int nk = netman_keys_list(kx, 128);
-		for (int i = 0; i < nk; i++) {
-			char nm[64], when[40];
-			struct tm tm;
-			time_t ex = kx[i].expires - 1;
-			if (kx[i].expires) { localtime_r(&ex, &tm); strftime(when, sizeof when, "%Y-%m-%d", &tm); } else snprintf(when, sizeof when, "never");
-			snprintf(nm, sizeof nm, "%s:%s", kx[i].kind, kx[i].name);
-			nm__ent_add(u, "key", nm, kx[i].state == 2 ? "expired" : kx[i].state == 1 ? "expiring" : kx[i].state == 3 ? "weak" : "valid", kx[i].state == 2 ? 2 : kx[i].state ? 1 : 0, "", "%s  expires %s", kx[i].detail, when);
 		}
 	}
 	for (int i = 1; i < u->nent; i++) {   /* stable insertion sort by kind, then name */
@@ -2322,7 +2341,7 @@ static void nm__apply_cfg(nm_ui *u)
 	nc_cfg = *c;
 	nc_apply(&nc_cfg);
 	u->en[NM_WIFI] = nc_enabled("wifi"); u->en[NM_ETH] = nc_enabled("net"); u->en[NM_BT] = nc_enabled("bluetooth"); u->en[NM_VPN] = nc_enabled("vpn"); u->en[NM_ENT] = nc_enabled("links");
-	u->en[NM_TOR] = nc_enabled("tor"); u->en[NM_SSH] = nc_enabled("ssh"); u->en[NM_MESH] = nc_enabled("mesh"); u->en[NM_BOND] = nc_enabled("bonding"); u->en[NM_TUN] = nc_enabled("tunnel");
+	u->en[NM_TOR] = nc_enabled("tor"); u->en[NM_ACC] = nc_enabled("access"); u->en[NM_BOND] = nc_enabled("bonding"); u->en[NM_TUN] = nc_enabled("tunnel");
 	u->rssi_good = netman_config_int(c, NC_WIFI_RSSI_GOOD); u->rssi_ok = netman_config_int(c, NC_WIFI_RSSI_OK); u->rssi_weak = netman_config_int(c, NC_WIFI_RSSI_WEAK);
 	u->refresh_ms = netman_config_int(c, NC_TUI_REFRESH_MS);
 	{
@@ -2373,7 +2392,7 @@ static int nc_tui(void)
 	nm_theme_make(&nm__theme, utf, th);
 	nm__utf_on = utf_auto;
 	nm_ui_init(&nm__ui, 80, 24);
-	nm__ui.en[NM_WIFI] = nc_enabled("wifi"); nm__ui.en[NM_ETH] = nc_enabled("net"); nm__ui.en[NM_BT] = nc_enabled("bluetooth"); nm__ui.en[NM_VPN] = nc_enabled("vpn"); nm__ui.en[NM_ENT] = nc_enabled("links"); nm__ui.en[NM_TOR] = nc_enabled("tor"); nm__ui.en[NM_SSH] = nc_enabled("ssh"); nm__ui.en[NM_MESH] = nc_enabled("mesh"); nm__ui.en[NM_BOND] = nc_enabled("bonding"); nm__ui.en[NM_TUN] = nc_enabled("tunnel");
+	nm__ui.en[NM_WIFI] = nc_enabled("wifi"); nm__ui.en[NM_ETH] = nc_enabled("net"); nm__ui.en[NM_BT] = nc_enabled("bluetooth"); nm__ui.en[NM_VPN] = nc_enabled("vpn"); nm__ui.en[NM_ENT] = nc_enabled("links"); nm__ui.en[NM_TOR] = nc_enabled("tor"); nm__ui.en[NM_ACC] = nc_enabled("access"); nm__ui.en[NM_BOND] = nc_enabled("bonding"); nm__ui.en[NM_TUN] = nc_enabled("tunnel");
 	nm__ui.refresh_ms = netman_config_int(&nc_cfg, NC_TUI_REFRESH_MS);
 	nm__ui.rssi_good = netman_config_int(&nc_cfg, NC_WIFI_RSSI_GOOD); nm__ui.rssi_ok = netman_config_int(&nc_cfg, NC_WIFI_RSSI_OK); nm__ui.rssi_weak = netman_config_int(&nc_cfg, NC_WIFI_RSSI_WEAK);
 	for (int i = 0; i < NM_NTAB; i++) if (nm__ui.en[i]) { if (!ntab) nm__ui.tab = i; ntab++; }

@@ -61,10 +61,10 @@
 	X(LIC_WARN, "licence", "warn_days", "int:0:365", "30", "`licence status` flags a licence expiring within this many days.") \
 	X(LIC_RENEW_HOOK, "licence", "renew_hook", "cmd", "", "Command (split on spaces, no shell) run by `licence renew NAME`: gets NAME CURRENT_PATH NEW_PATH and must write the renewed licence to NEW_PATH. netman never contacts a network for renewal itself.") \
 	X(LIC_APPLY_HOOK, "licence", "key_apply_hook", "cmd", "", "Command run after `key rotate NAME`: gets NAME NEW_PUBKEY; failing restores the old key.") \
-	X(LICENCE_ENABLED, "licence", "enabled", "bool", "yes", "Licence files, expiry check, renewal hook and WireGuard key rotation: the licence and key commands, the licence line in the Links tab.") \
+	X(LICENCE_ENABLED, "licence", "enabled", "bool", "yes", "Licence files, expiry check, renewal hook and WireGuard key rotation: the licence and key commands, the licence rows in the Access tab.") \
 	X(KEYS_DIR, "keys", "dir", "path", "~/.ssh", "Directory of the SSH keys and certificates (NAME.pub with a private NAME beside it, NAME-cert.pub). Read-only.") \
 	X(KEYS_WARN, "keys", "warn_days", "int:0:365", "30", "`keys status` flags an SSH certificate or GPG key expiring within this many days.") \
-	X(KEYS_ENABLED, "keys", "enabled", "bool", "yes", "Expiry dates of SSH keys and certificates and of GPG keys (read-only): the keys status command and the key rows in the Links tab. GPG keys come from `gpg --list-secret-keys`; no gpg binary, no rows.") \
+	X(KEYS_ENABLED, "keys", "enabled", "bool", "yes", "Expiry dates of SSH keys and certificates and of GPG keys (read-only): the keys status command and the key rows in the Access tab. GPG keys come from `gpg --list-secret-keys`; no gpg binary, no rows.") \
 	X(TETHER_ENABLED, "tether", "enabled", "bool", "no", "USB / Bluetooth tethering detection and share-out: `netman tether`, tether profile adds, the tether rows in the Links tab. Off by default: sharing changes firewall and forwarding.") \
 	X(WG_ENABLED, "wireguard", "enabled", "bool", "yes", "Native WireGuard (generic netlink): the wg commands and WireGuard profiles of the vpn commands. no = only OpenVPN profiles work.") \
 	X(NMAPI_ENABLED, "nmapi", "enabled", "bool", "yes", "NetworkManager D-Bus API (org.freedesktop.NetworkManager) served by `netman daemon`, so nm-applet / libnm / nmcli style clients work against netman.") \
@@ -82,14 +82,14 @@
 	X(TOR_IFACES, "tor", "route_ifaces", "list", "", "Interfaces whose forwarded traffic (hotspot, router) is also forced through Tor, e.g. wlan1. Empty = none.") \
 	X(TOR_OBFS4, "tor", "obfs4_bin", "cmd", "/usr/bin/obfs4proxy", "obfs4 pluggable transport binary, used when an obfs4 bridge is set.") \
 	X(TOR_SNOW, "tor", "snowflake_bin", "cmd", "/usr/bin/snowflake-client", "Snowflake pluggable transport binary, used when a snowflake bridge is set.") \
-	X(SSH_ENABLED, "ssh", "enabled", "bool", "no", "SSH profiles and tunnels (`netman ssh ...`, the SSH tab). Off by default. Runs your ssh binary; host key checking is never turned off.") \
+	X(SSH_ENABLED, "ssh", "enabled", "bool", "no", "SSH profiles and tunnels (`netman ssh ...`, the Access tab). Off by default. Runs your ssh binary; host key checking is never turned off.") \
 	X(SSH_DIR, "ssh", "dir", "path", "/etc/netman/ssh", "Profiles NAME.ssh (host, user, key, jump hosts, forwards, keepalive, reconnect).") \
 	X(SSH_STATE, "ssh", "state_dir", "path", "/run/netman/ssh", "Pid, state, log and ControlMaster sockets of running connections.") \
 	X(SSH_KNOWN, "ssh", "known_hosts", "path", "/etc/netman/ssh/known_hosts", "known_hosts file netman uses (UserKnownHostsFile). Fill it with `netman ssh trust NAME SHA256:FINGERPRINT`.") \
 	X(SSH_BIN, "ssh", "ssh_bin", "cmd", "", "Absolute path of the ssh client. Empty = ssh from PATH.") \
 	X(SSH_KEYSCAN, "ssh", "keyscan_bin", "cmd", "", "Absolute path of ssh-keyscan, used by `ssh hostkey`. Empty = from PATH.") \
 	X(SSH_KEYGEN, "ssh", "keygen_bin", "cmd", "", "Absolute path of ssh-keygen, used for fingerprints (-lf). Empty = from PATH.") \
-	X(MESH_ENABLED, "mesh", "enabled", "bool", "no", "Mesh networks (`netman mesh ...`, the Mesh tab): batman-adv and a WireGuard full mesh. Off by default: it creates links.") \
+	X(MESH_ENABLED, "mesh", "enabled", "bool", "no", "Mesh networks (`netman mesh ...`, the Access tab): batman-adv and a WireGuard full mesh. Off by default: it creates links.") \
 	X(MESH_DIR, "mesh", "dir", "path", "/etc/netman/mesh", "Profiles NAME.mesh, peer lists NAME.peers and private keys NAME.key (mode 0600).") \
 	X(MESH_IP, "mesh", "ip_bin", "cmd", "", "Absolute path of ip (iproute2), needed for batman-adv only; the WireGuard mesh uses netlink. Empty = from PATH.") \
 	X(MESH_BATCTL, "mesh", "batctl_bin", "cmd", "", "Absolute path of batctl, optional: tuning and `mesh neighbors` for batman-adv. Empty = from PATH.") \

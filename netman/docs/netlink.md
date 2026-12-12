@@ -21,7 +21,7 @@ is wanted the flag stays off and `btpan` returns -ENOSYS with a clear message.
 
 One section per module, each with `enabled` (off by default for the ones that change links and routes; a module that is off refuses its commands, like every other module; `netman ent list` still lists all profiles):
 `[bridge]`, `[vlan]` (vlan, QinQ, macvlan, ipvlan, veth, dummy), `[route]` (routes, rules, ECMP; `probe_ms` = ECMP probe timeout and tick),
-`[link]` (ethtool, MTU, IPv6, Wake-on-LAN), `[dot1x]`, `[tether]`, `[bonding]`. `[keys]` switches `netman keys status` (read-only expiry of SSH keys and certificates, GPG keys and licences; its rows also show in the Links tab). `[licence]` switches the `licence` and `key` groups and holds
+`[link]` (ethtool, MTU, IPv6, Wake-on-LAN), `[dot1x]`, `[tether]`, `[bonding]`. `[keys]` switches `netman keys status` (read-only expiry of SSH keys and certificates, GPG keys and licences; its rows, the licences, ssh and mesh share the Access tab of the TUI). `[licence]` switches the `licence` and `key` groups and holds
 `dir`, `warn_days`, `renew_hook`, `key_apply_hook`.
 
 ### Compatibility

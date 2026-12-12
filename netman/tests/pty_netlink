@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # pty_netlink - drive the Links tab of the real TUI against REAL bond / bridge / vlan devices inside `unshare -Urn` (user+net namespace:
 # nothing outside is touched). Profiles come from a temp dir via NETMAN_CONF_DIR, licences from licence.dir. Checks that the tab
-# exists only while a link module is enabled, shows bonds/bridges/vlans/uplinks/licences read-only, I/i details, 80x24 and 40x12.
+# exists only while a link module is enabled, shows bonds/bridges/vlans/uplinks (and, in the Access tab, licences) read-only, I/i details, 80x24 and 40x12.
 # Skips (exit 0) when unshare / tmux / bonding are unavailable.
 set -u
 self=$(readlink -f "$0"); cd "$(dirname "$self")" || exit 1
@@ -26,7 +26,7 @@ printf 'kind=bond\nname=bondx\nmode=active-backup\nmember=dummy1\n' >"$work/conf
 printf 'kind=ecmp\nname=wan\nuplink=dummy0,192.0.2.1,192.0.2.1,1\nuplink=dummy1,198.51.100.1,198.51.100.1,3\n' >"$work/conf/wan.ent"
 printf 'name=seat\nholder=ACME\nkind=support\nexpires=2099-12-31\nkey=SECRETSECRET\n' >"$work/lic/seat.lic"
 printf 'name=old\nholder=ACME\nkind=seat\nexpires=2020-01-01\n' >"$work/lic/old.lic"
-printf '[privileges]\nsudo = never\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = no\n[bridge]\nenabled = yes\n[vlan]\nenabled = yes\n[route]\nenabled = yes\n[bonding]\nenabled = yes\n[licence]\ndir = %s/lic\n' "$work" >"$work/c.conf"
+printf '[privileges]\nsudo = never\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = no\n[bridge]\nenabled = yes\n[vlan]\nenabled = yes\n[route]\nenabled = yes\n[bonding]\nenabled = yes\n[licence]\ndir = %s/lic\n[keys]\nenabled = no\n' "$work" >"$work/c.conf"
 printf '[privileges]\nsudo = never\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = yes\n' >"$work/off.conf"
 T="tmux -L nment"
 pass=0 fail=0
@@ -53,9 +53,13 @@ start 100 26 "$work/c.conf"
 has "1 Links" "the tab exists (only module on)"
 has "bond0" "live bond listed"; has "bondx" "profile whose device is absent listed"; has "absent" "absent state"; has "br0" "live bridge listed (no profile)"
 has "dummy0.10" "live vlan listed"; has "vid 10" "vlan id shown"; has "wan:dummy0" "ecmp uplink listed"; has "wan:dummy1" "second uplink"
+hasnt "seat" "licences are not in the Links tab (they live in Access)"
+keys 2
+has "Access" "Access tab exists (licence module on)"
 has "seat" "licence listed"; has "valid" "valid licence"; has "expired" "expired licence flagged"
 has "read-only" "read-only hint"
 hasnt "SECRETSECRET" "licence key never shown"
+keys 1
 keys j; keys i
 has "kind" "info popup opens"; has "state" "info popup: state"
 keys Escape
@@ -67,7 +71,7 @@ keys Enter
 hasnt "Traceback" "enter is harmless"
 ip link show bondx >/dev/null 2>&1 && no "enter must not create devices (read-only)" || ok
 keys /; keys b; keys o; keys n; keys d; keys Enter
-has "bond0" "filter keeps bonds"; hasnt "seat" "filter hides licences"
+has "bond0" "filter keeps bonds"; hasnt "wan:dummy0" "filter hides the other rows"
 keys Escape
 # --- 80x24 and 40x12 ---
 for size in "80 24" "40 12"; do

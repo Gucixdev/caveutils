@@ -14,7 +14,7 @@ work=$(mktemp -d); trap 'tmux -L nmset kill-server 2>/dev/null; rm -rf "$work"' 
 ../tools/cc -Wno-format-truncation -o "$work/nm" || exit 1
 chmod 755 "$work"
 conf="$work/c.conf"
-fresh() { printf '[privileges]\nsudo = never\n# keep this comment\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = yes\n' >"$conf"; }
+fresh() { printf '[privileges]\nsudo = never\n# keep this comment\n[wifi]\nenabled = no\n[bluetooth]\nenabled = no\n[vpn]\nenabled = no\n[net]\nenabled = yes\n[keys]\nenabled = no\n[licence]\nenabled = no\n' >"$conf"; }
 T="tmux -L nmset"
 pass=0 fail=0
 ok() { pass=$((pass + 1)); }
@@ -37,7 +37,7 @@ hasnt "Tor " "no Tor tab while tor is off"
 # toggle ssh.enabled on: cursor to ssh.enabled
 keys /; lit "ssh.enabled"; keys Enter; has "[ ] ssh.enabled" "found by search, unchecked"
 keys Space; has "[x] ssh.enabled" "toggled on in the panel"; infile 'enabled *= *yes' "written to the file"; infile 'keep this comment' "comment kept"
-has "SSH" "the SSH tab appears in the tab bar once ssh is enabled"
+has "Access" "the Access tab appears in the tab bar once ssh is enabled"
 # the SSH tab lists its keys; select ssh_bin through the search
 for _ in 1 2 3 4 5 6 7 8; do snap | grep -q "known_hosts" && break; keys l; done
 has "known_hosts" "SSH tab lists its keys"

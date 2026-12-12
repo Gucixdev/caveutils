@@ -113,7 +113,7 @@
 # renew_hook = ""
 # Command run after `key rotate NAME`: gets NAME NEW_PUBKEY; failing restores the old key.
 # key_apply_hook = ""
-# Licence files, expiry check, renewal hook and WireGuard key rotation: the licence and key commands, the licence line in the Links tab.
+# Licence files, expiry check, renewal hook and WireGuard key rotation: the licence and key commands, the licence rows in the Access tab.
 # enabled = yes
 
 [keys]
@@ -121,7 +121,7 @@
 # dir = ~/.ssh
 # `keys status` flags an SSH certificate or GPG key expiring within this many days. (0..365)
 # warn_days = 30
-# Expiry dates of SSH keys and certificates and of GPG keys (read-only): the keys status command and the key rows in the Links tab. GPG keys come from `gpg --list-secret-keys`; no gpg binary, no rows.
+# Expiry dates of SSH keys and certificates and of GPG keys (read-only): the keys status command and the key rows in the Access tab. GPG keys come from `gpg --list-secret-keys`; no gpg binary, no rows.
 # enabled = yes
 
 [tether]
@@ -167,7 +167,7 @@
 # snowflake_bin = /usr/bin/snowflake-client
 
 [ssh]
-# SSH profiles and tunnels (`netman ssh ...`, the SSH tab). Off by default. Runs your ssh binary; host key checking is never turned off.
+# SSH profiles and tunnels (`netman ssh ...`, the Access tab). Off by default. Runs your ssh binary; host key checking is never turned off.
 # enabled = no
 # Profiles NAME.ssh (host, user, key, jump hosts, forwards, keepalive, reconnect).
 # dir = /etc/netman/ssh
@@ -183,7 +183,7 @@
 # keygen_bin = ""
 
 [mesh]
-# Mesh networks (`netman mesh ...`, the Mesh tab): batman-adv and a WireGuard full mesh. Off by default: it creates links.
+# Mesh networks (`netman mesh ...`, the Access tab): batman-adv and a WireGuard full mesh. Off by default: it creates links.
 # enabled = no
 # Profiles NAME.mesh, peer lists NAME.peers and private keys NAME.key (mode 0600).
 # dir = /etc/netman/mesh
