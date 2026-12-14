@@ -1,0 +1,8 @@
+[package]
+name = "solver"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "A linear-programme solver with a certificate: the answer comes with the dual, so anyone can check it without trusting the solver"
+
+[dependencies]
