@@ -245,6 +245,8 @@ S = {
     "context-switch": ("plain", [ALIAS], [["2"], down(2), ["Enter"], ["1"], ["2"], ["C-i"], ["C-i"], ["3"], ["1"], ["2"], ["2"]]),
     # keys that are not the C ones (w closes one context, R brings it back): shown with --show, not compared
     "context-close": ("plain", [ALIAS], [["2"], down(2), ["Enter"], ["w"], ["w"], ["R"], ["R"], ["1"], ["w"], ["R"]]),
+    "context-quit": ("plain", [ALIAS], [["2"], down(2), ["Enter"], ["3"], ["q"]]),
+    "context-quit-ctrl": ("plain", [ALIAS], [["2"], ["3"], ["C-q"]]),
     "filter-bare": ("plain", [], [["/"], ["a"], [":"], ["Esc"], ["/"], ["C-l"], ["/"], [":"], ["a"], ["Esc"], ["Space"], ["a"]]),
     "filter-bare-hidden": ("plain", ["-H"], [["/"], ["/"], ["a"], ["BS"], ["/"], ["a"], ["Esc"]]),
     "filter-resize": ("plain", [ALIAS], [["/"], ["a"], ["@70x20"], ["l"], ["BS"], ["@90x10"], ["Esc"], ["@90x24"], ["/"], ["@40x24"]]),
@@ -377,7 +379,7 @@ S = {
 }
 
 SHELL_LINE = ("quit", "quit-failing", "quit-cd", "quit-cd-file", "quit-quoted", "escape-twice", "escape-alt")
-RUST_ONLY = ("context-close",)
+RUST_ONLY = ("context-close", "context-quit", "context-quit-ctrl")
 OPENS = ("opener", "opener-odd", "filter-enter", "run-edit", "run-shell", "run-open")
 SELECTS = tuple(n for n in S if n.startswith("select") and n not in ("select-empty",))
 # the screen left after these is compared too: it has what the program printed
