@@ -35,6 +35,7 @@ Things GNU coreutils already does well are deliberately not reimplemented here.
 | `netcat` | minimal TCP pipe: `netcat HOST PORT` connects, `netcat -l PORT` listens for one connection, stdin/stdout both ways |
 | `snip` | command snippet manager with tags in the spirit of pet: `snip add -t git -d "undo" CMD`, pick with fzf, `<param=default>` placeholders, a shell key (Ctrl-X s) that pastes a snippet into the line you are typing |
 | `tgates` | ternary logic gates on the command line over balanced ternary {-1, 0, 1}: `neg`, `min`, `max`, `diff` |
+| `trash` | moves files to the freedesktop.org Trash instead of deleting them, restorable from a file manager; meant for AI agents and scripts that must not `rm` |
 | `tree` | `tree(1)`-compatible directory listing, written from scratch and tested against the real `tree` |
 
 ## Build and test

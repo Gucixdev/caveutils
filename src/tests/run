@@ -109,6 +109,56 @@ rc "netcat: connection refused" 1 timeout 3 "$BIN/netcat" 127.0.0.1 1
 echo "== cb"
 rc "cb: unknown subcommand" 2 "$BIN/cb" bogus
 
+# ---------------------------------------------------------------- trash
+echo "== trash"
+X=$T/xdg; export XDG_DATA_HOME=$X
+mkdir tr && cd tr || exit 1
+printf a > one; printf b > 'sp ace'; printf c > 'new
+line%pc'; printf d > -dash; mkdir -p dir/sub; printf e > dir/sub/f; ln -s one lnk
+out=$("$BIN/trash" one 2>&1)
+same "trash: says what it did" "trashed: one" "$out"
+[ ! -e one ] && ok || bad "trash: file left its place"
+same "trash: file is in files/" a "$(cat "$X/Trash/files/one")"
+info=$X/Trash/info/one.trashinfo
+same "trash: info header" "[Trash Info]" "$(sed -n 1p "$info")"
+same "trash: info path" "Path=$PWD/one" "$(sed -n 2p "$info")"
+case $(sed -n 3p "$info") in DeletionDate=????-??-??T??:??:??) ok ;; *) bad "trash: info date" "$(sed -n 3p "$info")" ;; esac
+printf a2 > one; "$BIN/trash" one > /dev/null
+same "trash: taken name becomes NAME.2" a2 "$(cat "$X/Trash/files/one.2")"
+"$BIN/trash" 'sp ace' > /dev/null
+same "trash: space is encoded in Path" "Path=$PWD/sp%20ace" "$(sed -n 2p "$X/Trash/info/sp ace.trashinfo")"
+"$BIN/trash" 'new
+line%pc' > /dev/null
+same "trash: newline and percent are encoded" "Path=$PWD/new%0Aline%25pc" "$(sed -n 2p "$X/Trash/info/new
+line%pc.trashinfo")"
+"$BIN/trash" -- -dash > /dev/null
+same "trash: -- allows a dash name" d "$(cat "$X/Trash/files/-dash")"
+"$BIN/trash" dir/ > /dev/null
+same "trash: directory with trailing slash, contents kept" e "$(cat "$X/Trash/files/dir/sub/f")"
+"$BIN/trash" lnk > /dev/null
+[ -L "$X/Trash/files/lnk" ] && ok || bad "trash: symlink is trashed as a link"
+printf keep > target; ln -s target lnk2; "$BIN/trash" lnk2 > /dev/null
+same "trash: symlink target is not touched" keep "$(cat target)"
+printf z > other
+"$BIN/trash" nothere other > /dev/null 2>&1; rcv=$?
+same "trash: missing file gives exit 1" 1 "$rcv"
+[ -e "$X/Trash/files/other" ] && ok || bad "trash: the other files are still trashed after a missing one"
+rc "trash: dot is refused" 1 "$BIN/trash" .
+rc "trash: dot dot is refused" 1 "$BIN/trash" ..
+rc "trash: root is refused" 1 "$BIN/trash" /
+rc "trash: no arguments" 1 "$BIN/trash"
+rc "trash: --help" 0 "$BIN/trash" --help
+if [ -d /dev/shm ] && [ -w /dev/shm ] && [ "$(stat -c %d /dev/shm)" != "$(stat -c %d "$T")" ]; then
+	f=/dev/shm/trash-test-$$; printf x > "$f"
+	"$BIN/trash" "$f" > /dev/null
+	same "trash: file from another filesystem" x "$(cat "$X/Trash/files/trash-test-$$")"
+	[ ! -e "$f" ] && ok || bad "trash: cross-filesystem file left its place"
+else
+	echo "   skipped: no second filesystem for the cross-device move"
+fi
+unset XDG_DATA_HOME
+cd "$T" || exit 1
+
 # ---------------------------------------------------------------- tree
 echo "== tree (vs the real tree)"
 if have tree && [ -x "$OLDPWD/tree-test" ]; then

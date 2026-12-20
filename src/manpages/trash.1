@@ -1,0 +1,31 @@
+.TH TRASH 1 "2026-12-20" "notcoreutils" "notcoreutils Manual"
+.SH NAME
+trash \- move files to the Trash instead of deleting them
+.SH SYNOPSIS
+.B trash
+[\fB\-\-\fR] \fIFILE\fR...
+.SH DESCRIPTION
+.B trash
+moves each FILE (a file, a directory with everything in it, or a symlink) to the
+freedesktop.org Trash, \fI$XDG_DATA_HOME/Trash\fR or \fI~/.local/share/Trash\fR.
+It writes the Trash specification itself: the file goes to \fIfiles/\fR and a
+\fIinfo/NAME.trashinfo\fR keeps its original absolute path and the time, so a file
+manager can restore it. trash-cli is not needed.
+.PP
+A name that is already in the Trash becomes NAME.2, NAME.3 and so on. A FILE on
+another filesystem is moved with \fBmv\fR(1). A symlink is trashed as the link,
+its target stays where it is.
+.PP
+Prints \fBtrashed: FILE\fR for each file moved.
+.SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Print the usage.
+.TP
+.B \-\-
+End of options, for a FILE whose name starts with a dash.
+.SH EXIT STATUS
+0 when every FILE was trashed, 1 when any was missing, was
+\fB.\fR, \fB..\fR or \fB/\fR, or could not be moved. The other FILEs are still trashed.
+.SH SEE ALSO
+\fBmv\fR(1), the Trash specification at freedesktop.org
