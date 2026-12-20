@@ -1,4 +1,4 @@
-//! The contexts 1 to 8 ("workspaces"): which are open, which is on the screen, which was closed last. What a context
+//! The contexts 1 to 8 ("workspaces"): which are open, which is on the screen, which was left last, which was closed last. What a context
 //! keeps is `T`; the one on the screen lives outside, and is handed in when it is put away.
 
 pub const CONTEXTS: usize = 8;
@@ -10,11 +10,13 @@ pub struct Contexts<T> {
     pub active: usize,
     /// The one `close` took out last, for `reopen`.
     closed: Option<(usize, T)>,
+    /// The context that was on the screen before this one: closing this one goes back there.
+    last: Option<usize>,
 }
 
 impl<T> Contexts<T> {
     pub fn new() -> Self {
-        Contexts { slots: std::array::from_fn(|_| None), active: 0, closed: None }
+        Contexts { slots: std::array::from_fn(|_| None), active: 0, closed: None, last: None }
     }
 
     pub fn is_open(&self, which: usize) -> bool {
@@ -34,6 +36,7 @@ impl<T> Contexts<T> {
             return None;
         }
         self.slots[self.active] = Some(here);
+        self.last = Some(self.active);
         self.active = to;
         self.slots[to].take()
     }
@@ -50,12 +53,15 @@ impl<T> Contexts<T> {
         self.neighbour(true) != self.active
     }
 
-    /// Closes the one on the screen, keeping `here` for `reopen`, and gives what the next one kept.
+    /// Closes the one on the screen, keeping `here` for `reopen`, and gives what the next one kept: the context that
+    /// was on the screen before this one if it is still open, else the next open one.
     pub fn close(&mut self, here: T) -> Option<T> {
-        let next = self.neighbour(true);
-        if next == self.active {
+        let neighbour = self.neighbour(true);
+        if neighbour == self.active {
             return None;
         }
+        let next = self.last.filter(|&l| self.slots[l].is_some()).unwrap_or(neighbour);
+        self.last = None;
         self.closed = Some((self.active, here));
         self.active = next;
         self.slots[next].take()
@@ -66,6 +72,7 @@ impl<T> Contexts<T> {
         match self.closed.take() {
             Some((at, kept)) if at != self.active && self.slots[at].is_none() => {
                 self.slots[self.active] = Some(here);
+                self.last = Some(self.active);
                 self.active = at;
                 Ok(kept)
             }
@@ -114,6 +121,19 @@ mod tests {
         assert_eq!(c.reopen(11), Ok(20));
         assert_eq!((c.active, c.is_open(0), c.is_open(2)), (2, true, true));
         assert_eq!(c.reopen(21), Err(21), "nothing is closed any more");
+    }
+
+    #[test]
+    fn closing_goes_back_to_the_context_left_last() {
+        let mut c = Contexts::new();
+        c.switch(1, 10); // 0 -> 1
+        c.switch(2, 11); // 1 -> 2
+        c.switch(1, 12); // 2 -> 1 (the one before was 2)
+        c.switch(2, 13); // 1 -> 2: left last is 1
+        assert_eq!(c.close(14), Some(13), "back to 1, not to the next one, 3 is not open and 0 would be");
+        assert_eq!(c.active, 1);
+        assert_eq!(c.close(15), Some(10), "no last one now: the next open one, 0");
+        assert_eq!(c.active, 0);
     }
 
     #[test]

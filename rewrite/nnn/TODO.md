@@ -12,7 +12,7 @@ broken braces (the fork is 3257 lines away, upstream rewrote `main()`), so the f
 2. Crashes and data: unchecked `malloc` (`2e8633da`), history lost and `cfgpath` corrupted after cd on quit (`333fe4de`),
    control bytes in names sanitized before measuring the width (`67961dd1`), doubled `/` for relative paths in `/` (`a2c9bf18`).
 3. Settings: `NNN_OPTS` parsed, the command line first (`35295005`).
-4. Contexts: done (see below). Still open: the last visited context is remembered, saved sessions.
+4. Contexts: done (see below), `w` goes back to the context left last. Still open: saved sessions.
 5. fzf instead of the filter and the search; a richer filter.
 6. Rust: the rest of what the C version has that he uses.
 7. The four "Optimization" commits of upstream (`017910ae`, `abfa8b66`, `5b764c8b`, `e22fdb20`, no descriptions): read what they change.
