@@ -105,27 +105,6 @@ same "netcat: listener receives what the client sends" "ping-$port" "$(cat nc.go
 rc "netcat: no arguments" 1 "$BIN/netcat"
 rc "netcat: connection refused" 1 timeout 3 "$BIN/netcat" 127.0.0.1 1
 
-# ---------------------------------------------------------------- man
-echo "== man"
-mkdir -p mp/man1
-cat > mp/man1/demo.1 <<'MAN'
-.TH DEMO 1 "2026-01-01" "test" "Test Manual"
-.SH NAME
-demo \- a demo page
-.SH SYNOPSIS
-.B demo
-[\fIOPTION\fR]
-.SH DESCRIPTION
-Plain text with a \fBbold\fR word.
-.PP
-Second paragraph.
-MAN
-out=$(MANPATH="$T/mp" "$BIN/man" demo 2>&1 | sed "s/$esc\[[0-9;]*m//g")
-case $out in *DEMO*) ok ;; *) bad "man: renders the page title" "$out" ;; esac
-case $out in *"a demo page"*) ok ;; *) bad "man: renders NAME text, \\- unescaped" "$out" ;; esac
-case $out in *.SH*|*.TH*|*'\fB'*) bad "man: no raw troff in the output" "$out" ;; *) ok ;; esac
-rc "man: unknown page exits 1" 1 env MANPATH="$T/mp" "$BIN/man" zzznope
-
 # ---------------------------------------------------------------- cb: error paths only
 echo "== cb"
 rc "cb: unknown subcommand" 2 "$BIN/cb" bogus

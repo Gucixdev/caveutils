@@ -3,9 +3,8 @@
 #
 #   make              build everything
 #   make cloc         build one tool: bin/cloc
-#   make test         run tests/run, fzf, gtop, snip, notts, cb (wayland and x11), rm
-#   make install      PREFIX=/usr/local, binaries and man pages (all but rm)
-#   make install-rm   rm into ~/.local/bin, where it comes before /usr/bin/rm in PATH
+#   make test         run tests/run, fzf, gtop, snip, notts, cb (wayland and x11)
+#   make install      PREFIX=/usr/local, binaries and man pages
 #   make clean
 #
 # Headers the tools share live in deps/ (a handful of single-file headers).
@@ -18,9 +17,8 @@ OUT     ?= bin
 PREFIX  ?= /usr/local
 INC      = -Ideps -Ideps/utils -Ideps/libutil -Ideps/singlefile/abstract
 
-TOOLS   := cb cloc colorado dv fzf gtop man netcat notts rm scenario shot snip tgates tree
-# a tool that hides a system command is only installed when asked for by name
-INSTALL := $(filter-out rm,$(TOOLS))
+TOOLS   := cb cloc colorado dv fzf gtop netcat notts scenario shot snip tgates tree
+INSTALL := $(TOOLS)
 
 LIBS_cb   = -lX11 -lwayland-client
 LIBS_fzf  = -pthread -lm
@@ -59,7 +57,7 @@ endef
 $(foreach t,$(TOOLS),$(eval $(call tool,$(t))))
 
 test: all
-	r=0; sh tests/run || r=1; sh tests/fzf || r=1; sh tests/gtop || r=1; sh tests/snip || r=1; sh tests/notts || r=1; sh tests/cb || r=1; sh tests/cb-x11 || r=1; sh tests/rm || r=1; exit $$r
+	r=0; sh tests/run || r=1; sh tests/fzf || r=1; sh tests/gtop || r=1; sh tests/snip || r=1; sh tests/notts || r=1; sh tests/cb || r=1; sh tests/cb-x11 || r=1; exit $$r
 
 install: all
 	mkdir -p $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/man/man1
@@ -68,11 +66,7 @@ install: all
 	mkdir -p $(DESTDIR)$(PREFIX)/share/gtop/commands
 	install -m 755 share/gtop/commands/* $(DESTDIR)$(PREFIX)/share/gtop/commands/
 
-install-rm: $(OUT)/rm
-	install -Dm755 $(OUT)/rm $(HOME)/.local/bin/rm
-	install -Dm644 manpages/rm.1 $(HOME)/.local/share/man/man1/rm.1
-
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all test install install-rm clean
+.PHONY: all test install clean
