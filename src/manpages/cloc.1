@@ -1,15 +1,18 @@
 .TH CLOC 1 "2026-08-16" "notcoreutils" "notcoreutils Manual"
 .SH NAME
-cloc \- count lines of code for this project
+cloc \- count lines of code per language
 .SH SYNOPSIS
 .B cloc
-[\fIROOT\fR]
+[\fB\-\-table\fR|\fB\-\-files\fR] [\fIROOT\fR]
 .SH DESCRIPTION
 .B cloc
-is a standalone cloc\-style line counter for this project. It walks
-src/, project/, tests/, benchmark/, and proof_cbmc/ under ROOT
-(defaulting to the directory this binary is invoked from \- walking
-upward is not attempted, pass the project root explicitly if not the
-current directory), classifies each file into a category by path
-prefix (code/demo/tests/bench/project/proof), and prints one row per
-category plus a total, distinguishing comment lines from code lines.
+counts lines of code per language under ROOT (default: the current directory).
+For each language it prints the number of files, lines, code lines, comment
+lines, blank lines and the share of code, then a TOTAL row.
+.SH OPTIONS
+.TP
+.B \-\-table
+Print the same numbers as lines separated by |, for scripts.
+.TP
+.B \-\-files
+Print one |-separated line per file: file, lines, code, comment, blank, language.
