@@ -6,25 +6,6 @@ and renders an **animated WebP** (or mp4/webm). Written in C, links freetype + l
 
 ![ls demo](.autodemo/examples/ls.webp)
 
-## Status (honest)
-
-| Part | State |
-|---|---|
-| Script parser, `check` | done, tested |
-| TUI/CLI backend (private tmux + software renderer) | done, tested on `ls`, frost, lazytui |
-| Animated WebP (libwebp anim encoder, frame dedup, lossless or lossy) | done |
-| mp4 / webm via ffmpeg | done (needs ffmpeg) |
-| `preview` (ASCII key screens) | done |
-| GUI backend (`Window gui`): tiny headless Wayland compositor built into the binary, no external tools | works with foot, filem8, Qt (PySide6) and Firefox (clicks in web content, `<select>` popup); popups, dialogs, `WaitFor title\|settle`: see docs/gui.md |
-| `Audio "x.mp3" [volume]` | done: sound track under mp4/webm (looped, faded out at the end); webp has no sound and says so |
-| `autodemo rec OUT.demo` | done: you play the scenario by hand, it writes the `.demo` (keys, pauses, mouse with `--mouse`) |
-| Emacs mode | not started; the format is plain line-based on purpose |
-
-Limits: wide (CJK) glyphs take one cell, no italics, no blinking cursor, no bold face for
-non-ASCII fallback, text fonts are DejaVu (override the mono font with `AUTODEMO_FONT=/x.ttf`).
-Recording is real time (a 10 s demo takes ~10 s). Per-run temp dirs `/tmp/autodemo-home-*`
-are left behind (tiny); delete them yourself.
-
 ## gen / auto (demo without writing a script)
 
 `autodemo gen PROGRAM` (name or path) writes a normal `.demo`: a fixture project in the private HOME, the `--help` screen and up to
@@ -32,12 +13,6 @@ are left behind (tiny); delete them yourself.
 relative, local commands (no absolute paths, hosts, URLs, variables, `sudo`, `rm`, `-exec`, redirects), so often the result is just
 the help screen. **Nothing is sandboxed yet**: the demo runs with your real filesystem and only `$HOME` is private, so read the
 generated file before rendering anything you did not write yourself.
-
-## Bundled examples: which program they run
-
-The demos in `.autodemo/examples/` carry no machine paths. `$AUTODEMO_ROOT` is this repository; `frost` and `filem8` are taken from
-`PATH` unless `FROST` / `FILEM8` name the binary; the netman demo adds `$NETMAN_BIN` to `PATH` when it is set.
-`FROST=~/src/frost/target/release/frost autodemo preview .autodemo/examples/frost.demo` shows a screen from a build you made.
 
 ## Checks
 
@@ -78,14 +53,6 @@ as lossy. `.mp4`/`.webm` output goes through ffmpeg. `--snap` dumps the frame sh
 Everything runs with a private `HOME` (and XDG dirs) and a private tmux server: your real configs and
 sessions are never touched. `setup` lines prepare files in that HOME.
 
-## Design
-
-    script -> Cmd list -> executor --tick--> tmux capture-pane -e -> ANSI/SGR grid
-                                              -> software renderer (FreeType) layer
-                                              -> overlays (caption, pointer) -> frame
-                                              -> dedup -> WebPAnimEncoder / ffmpeg
-
-Backends: private tmux, or the built-in Wayland compositor (`src/gui.c`); the later stages work on plain RGBA images.
 ## Tests
 
     make test   (about 80 s; the Firefox GUI test is skipped without the flatpak and bwrap)
@@ -108,21 +75,6 @@ Backends: private tmux, or the built-in Wayland compositor (`src/gui.c`); the la
 
 zastanawiam sie czy nie lepiej pojsc w rusta 
 
+## More
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+[Status, what works and what does not](docs/status.md), [bundled examples](docs/examples.md), [design](docs/design.md), and the other pages in `docs/`.

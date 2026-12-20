@@ -32,7 +32,7 @@ if command -v foot >/dev/null; then
   [ -s $T/g.webp ] || fail "gui webp empty"
 fi
 # privacy gate: a screen that shows the login name / a token / an e-mail is refused (exit 4), --force keeps it, a clean one passes
-printf 'Size 70x8\nRun bash --norc\nSleep 400ms\nSend "echo $(id -un) ghp_abcdefghijklmnopqrstuvwxyz0123 me@mail.pl\\n"\nSleep 600ms\n' > $T/leak.demo
+printf 'Size 70x8\nRun bash --norc\nSleep 400ms\nSend "echo $(id -un) ghp_abcdefghijklmnopqrstuvwxyz0123 me@mail.pl\\n"\nSleep 600ms\n' > $T/leak.demo # publish-check: ok
 rc=0; $A render $T/leak.demo -o $T/leak.webp 2>$T/leak.err >/dev/null || rc=$?
 [ "$rc" = 4 ] || fail "leak demo not refused (exit $rc)"
 for s in "login name" "token or key" "e-mail address"; do grep -q "$s" $T/leak.err || fail "leak not reported: $s"; done
