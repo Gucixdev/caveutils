@@ -82,12 +82,17 @@ model written after the Rust; `lean4/run` and `julia/run` are what hold the prog
 
 Not at all, by choice, the rarely used parts of the C version: copy and move under another
 name (`w`), editing the selection (`E`), batch rename (`R`), new files, the sort
-menu, contexts `1`-`8`, help, plugins, bookmarks, the question on opening an archive, the mouse, hints for
+menu, help, plugins, bookmarks, the question on opening an archive, the mouse, hints for
 a held modifier, and the other options. The list does not refresh by itself: `^L`. A key of the C
 version that does nothing here says so; the hint bar already lists all of them.
 
 ## Where it differs on purpose
 
+- Contexts `1`-`8` (`src/contexts.rs`): the number or `Tab` (`Shift-Tab` back) goes to a context, a new one starts where
+  this one is, and the header draws them as the C version does. `q` leaves the whole nnn however many are open (in the
+  C version it closes only the current one and drops into another); `w` closes the current one, `R` brings the one
+  closed last back to its place. The C version has no `Shift-Tab`, and its `w` and `R` are copy under another name and
+  batch rename. Contexts are not saved in sessions, and the last visited one is not remembered.
 - A name that is not UTF-8 is shown with a replacement character; the C version shows an empty name.
 - `^Q` quits; in the C version the terminal takes it for flow control.
 - `^]` (a shell in the C version) is not read; `!` does that. The command prompt keeps no history.

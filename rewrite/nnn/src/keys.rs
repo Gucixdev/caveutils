@@ -15,6 +15,8 @@ pub enum Key {
     Home,
     End,
     Enter,
+    /// Shift and Tab.
+    BackTab,
     /// The key that erases backwards.
     Backspace,
     Delete,
@@ -48,6 +50,7 @@ pub fn next(input: &[u8], all: bool) -> Option<(Key, usize)> {
                     (b"6", b'~') => Key::PageDown,
                     (b"3", b'~') => Key::Delete,
                     (b"", b'M') => Key::Enter,
+                    (b"", b'Z') => Key::BackTab,
                     _ => Key::Other,
                 };
                 (key, end + 3)
@@ -99,6 +102,7 @@ mod tests {
         assert_eq!(all(b"\x1b\x1b[A\x1b\x1bk"), [Escape, Up, Alt('\x1b'), Char('k')]);
         assert_eq!(all(b"\x7f\x1b[3~"), [Backspace, Delete]);
         assert_eq!(all(b"\x1b["), [Alt('[')]);
+        assert_eq!(all(b"\x1b[Z\t"), [BackTab, Ctrl('i')]);
     }
 
     #[test]

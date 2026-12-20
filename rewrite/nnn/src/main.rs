@@ -1,6 +1,7 @@
 //! The nnn fork of caveutils in Rust, ported from `../../nnn`. So far: the list with its columns, moving around, the
 //! filter and the selection.
 
+mod contexts;
 mod cursor;
 mod entry;
 mod filter;
@@ -33,6 +34,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::Duration;
 
+use contexts::Contexts;
 use cursor::Cursor;
 use entry::{Entry, Shown};
 use filter::Filter;
@@ -64,10 +66,21 @@ This is a port in progress: the list, moving around, the filter, the selection a
 NNN_CAPTION, NNN_SEL and NNN_TRASH are read as by the C version.";
 
 /// Keys of the C version that do nothing here yet.
-const NOT_YET: &str = "?*:;=>0'123456789BEJRTbcfprstuwz";
+const NOT_YET: &str = "?*:;=>0'9BEJTbcfprstuz";
 const NOT_YET_CTRL: &str = "fnqtwj";
 
+/// What a context that is not on the screen keeps: where it is and what it shows.
+struct Slot {
+    directory: PathBuf,
+    last_directory: Option<PathBuf>,
+    /// The name the cursor was on.
+    hover: Vec<u8>,
+    shown: Shown,
+    filter: Filter,
+}
+
 pub struct App {
+    contexts: Contexts<Slot>,
     directory: PathBuf,
     first_directory: PathBuf,
     last_directory: Option<PathBuf>,
@@ -200,6 +213,60 @@ impl App {
             // the list is shorter now: the cursor goes to where the name is in it
             let at = entry::find(&self.entries[..self.listed], hover);
             self.cursor.go(at as isize, self.listed, rows, false);
+        }
+    }
+
+    fn slot(&self) -> Slot {
+        Slot {
+            directory: self.directory.clone(),
+            last_directory: self.last_directory.clone(),
+            hover: self.hovered().map(|e| e.name_bytes().to_vec()).unwrap_or_default(),
+            shown: self.shown,
+            filter: self.filter.clone(),
+        }
+    }
+
+    /// Puts away what `restored` replaces: a context that was kept comes back, a new one starts as this one is.
+    fn restore(&mut self, restored: Option<Slot>) {
+        let Some(slot) = restored else { return };
+        self.directory = slot.directory;
+        self.last_directory = slot.last_directory;
+        self.shown = slot.shown;
+        self.filter = slot.filter;
+        self.counter.left_directory();
+        self.reread(&slot.hover);
+    }
+
+    fn switch_context(&mut self, to: usize) {
+        let here = self.slot();
+        let restored = self.contexts.switch(to, here);
+        self.restore(restored);
+    }
+
+    /// Tab: the next open context; alone, it opens the next one. Shift and Tab: the one before.
+    fn cycle_context(&mut self, forward: bool) {
+        let here = self.slot();
+        let restored = self.contexts.cycle(forward, here);
+        self.restore(restored);
+    }
+
+    /// `w`: closes this context only and shows its neighbour; the last one stays.
+    fn close_context(&mut self) {
+        if !self.contexts.can_close() {
+            self.message = Some("the only context".into());
+            return;
+        }
+        let here = self.slot();
+        let restored = self.contexts.close(here);
+        self.restore(restored);
+    }
+
+    /// `R`: the context that `w` closed last, in its place if that is free.
+    fn reopen_context(&mut self) {
+        let here = self.slot();
+        match self.contexts.reopen(here) {
+            Ok(kept) => self.restore(Some(kept)),
+            Err(_) => self.message = Some("no closed context".into()),
         }
     }
 
@@ -562,6 +629,11 @@ impl App {
                 self.filter.clear();
                 self.reload(rows);
             }
+            Char(c @ '1'..='8') => self.switch_context(c as usize - '1' as usize),
+            Ctrl('i') => self.cycle_context(true),
+            BackTab => self.cycle_context(false),
+            Char('w') => self.close_context(),
+            Char('R') => self.reopen_context(),
             Char('e') => self.edit(),
             Char('P') => self.preview = !self.preview,
             Char('!') => self.shell(),
@@ -750,6 +822,7 @@ fn run() -> Result<ExitCode, String> {
 
     let (mut tty, waker) = term::Tty::open().map_err(|e| format!("cannot open the terminal: {}", sys::error_text(&e)))?;
     let mut app = App {
+        contexts: Contexts::new(),
         first_directory,
         directory,
         last_directory: None,

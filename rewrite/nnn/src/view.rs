@@ -15,7 +15,7 @@ use crate::sys;
 use crate::width::width;
 use crate::{App, HINT_ROWS, preview};
 
-const CONTEXTS: usize = 8;
+use crate::contexts::CONTEXTS;
 /// Narrower than this nothing is listed.
 const NARROWEST: usize = CONTEXTS * 2;
 /// Columns taken by the details with seconds and line counts, and without them.
@@ -103,8 +103,9 @@ impl Colours {
         colours
     }
 
-    fn current(&self) -> Style {
-        Style::colour(Some(self.context[0]))
+    /// The colour of the open context `which` (0 to 7).
+    fn of_context(&self, which: usize) -> Style {
+        Style::colour(Some(self.context[which]))
     }
 
     fn of(&self, kind: Kind) -> Style {
@@ -318,13 +319,20 @@ fn draw_list(grid: &mut Grid, app: &mut App) {
     let rows = app.listed_rows(grid.rows);
 
     let mut column = 0;
-    for context in 1..=CONTEXTS {
-        let style = if context == 1 { app.colours.current().bold().reverse() } else { Style::default() };
-        column = grid.put(0, column, &context.to_string(), style);
+    for context in 0..CONTEXTS {
+        // as in the C version: the one on the screen reversed, the others that are open underlined
+        let style = if context == app.contexts.active {
+            app.colours.of_context(context).bold().reverse()
+        } else if app.contexts.is_open(context) {
+            app.colours.of_context(context).bold().underline()
+        } else {
+            Style::default()
+        };
+        column = grid.put(0, column, &(context + 1).to_string(), style);
         column = grid.put(0, column, " ", Style::default());
     }
     let path = short_path(&app.directory, app.home.as_deref(), columns);
-    let path_end = grid.put(0, column, &path, app.colours.current().underline());
+    let path_end = grid.put(0, column, &path, app.colours.of_context(app.contexts.active).underline());
 
     if app.cursor.first > 0 {
         grid.put(top, 0, "^", Style::default());
@@ -406,7 +414,7 @@ fn draw_status(grid: &mut Grid, app: &mut App) {
         draw_hints(grid);
     }
     let Some(last) = grid.rows.checked_sub(HINT_ROWS as usize + 1) else { return };
-    let style = app.colours.current();
+    let style = app.colours.of_context(app.contexts.active);
     // set when the space after a size has been stepped back over, which makes curses clear even in the last row
     let mut back = false;
     let end = if app.listed == 0 {
@@ -483,16 +491,16 @@ fn draw_prompt(grid: &mut Grid, app: &mut App) -> Option<(usize, usize)> {
         let right = if info.is_empty() {
             format!("{hidden}{}", app.filter.described())
         } else {
-            let end = grid.flow((last - 1, 2), &info, app.colours.current());
+            let end = grid.flow((last - 1, 2), &info, app.colours.of_context(app.contexts.active));
             clear_after(grid, end);
             if app.shown.hidden { "H ".into() } else { String::new() }
         };
         if let Some(column) = grid.columns.checked_sub(right.len()) {
-            grid.flow((last - 1, column), &right, app.colours.current());
+            grid.flow((last - 1, column), &right, app.colours.of_context(app.contexts.active));
         }
     }
     let unmatched = app.typing.as_ref().is_some_and(|p| p.unmatched);
-    let style = app.colours.current();
+    let style = app.colours.of_context(app.contexts.active);
     let end = grid.flow((last, 0), &app.filter.prompt(), if unmatched { style.reverse() } else { style });
     clear_after(grid, end);
     Some(end)
@@ -521,7 +529,7 @@ pub fn draw(grid: &mut Grid, app: &mut App) -> Option<(usize, usize)> {
         None => {
             draw_status(grid, app);
             if let Some(Ask::Line(line)) = &app.ask {
-                return draw_line(grid, line, app.colours.current());
+                return draw_line(grid, line, app.colours.of_context(app.contexts.active));
             }
         }
         Some(prompt) => {

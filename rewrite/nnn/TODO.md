@@ -5,17 +5,16 @@ not wanted in the end; this is about a tool in his own style, not a port of ever
 
 ## Order, most critical first (his word 2026-12-20: "co najbardziej krytyczne i implementuj")
 
-Upstream jarun/nnn is 93 commits past v5.3 (the base of the C fork); the fork is merged with it in three ways, with
-upstream v5.3 as the base, until it builds and `nnn/uitest` passes.
+Upstream jarun/nnn is 93 commits past v5.3 (the base of the C fork). A three-way merge of `nnn.c` gave 25 conflicts and
+broken braces (the fork is 3257 lines away, upstream rewrote `main()`), so the fixes are ported one by one.
 
-1. Security: command injection in listing mode (`e52ac832`: selected paths went through `sed` in a shell; the fork has the same code).
+1. Security: command injection in listing mode (`e52ac832`: selected paths went through `sed` in a shell). Fixed in the C fork; the Rust version has no listing mode and never used a shell for it.
 2. Crashes and data: unchecked `malloc` (`2e8633da`), history lost and `cfgpath` corrupted after cd on quit (`333fe4de`),
    control bytes in names sanitized before measuring the width (`67961dd1`), doubled `/` for relative paths in `/` (`a2c9bf18`).
 3. Settings: `NNN_OPTS` parsed, the command line first (`35295005`).
-4. Contexts, which he uses: `R` reopens a closed context (`fbb47ac4`), the last visited one is remembered (`30ac1b68`);
-   then `q` leaves the whole nnn and another key closes one context.
+4. Contexts: done (see below). Still open: the last visited context is remembered, saved sessions.
 5. fzf instead of the filter and the search; a richer filter.
-6. Rust: contexts first, because the C version cannot be replaced without them; then the rest of the list above.
+6. Rust: the rest of what the C version has that he uses.
 7. The four "Optimization" commits of upstream (`017910ae`, `abfa8b66`, `5b764c8b`, `e22fdb20`, no descriptions): read what they change.
 
 ## Wanted
@@ -30,19 +29,10 @@ upstream v5.3 as the base, until it builds and `nnn/uitest` passes.
 - A command line.
 - The rarely used parts of the C version listed under "What is not ported yet" in the README, unless a wish above needs one.
 
-## Contexts
-
-- Port the contexts 1-8 with a key of their own that closes one context (`q` leaves the whole nnn, see below).
-
-## To redesign
-
-- Leaving. With several contexts ("workspaces", 1 to 8 in the C version) open in one terminal, `q` closes only the
-  current context and drops him into another one; he wants to leave the nnn. Decided (his words: "moze q zwykle"):
-  plain `q` quits the whole nnn at once, whatever the number of open contexts; `^Q` too. Closing a single context
-  needs another key, not chosen yet (a context is only closed on purpose). The Rust version has no contexts yet and
-  `q` already quits there; he uses contexts, so they have to be ported before it can replace the C one. In the C version
-  `^Q` never arrives: `cbreak()` leaves the terminal's flow control (IXON) on (not tried).
-
 ## Done
 
 - Benchmark of the C and the Rust version, `bench/` (numbers in the README).
+- Contexts 1-8 with `q` leaving the whole nnn, `w` closing one context and `R` reopening it (`src/contexts.rs`; the
+  scenario `context-switch` of `uitest` is the same as the C version, `context-close` is shown with `--show`).
+- From the upstream fixes of the C version (`e52ac832`, `333fe4de`, `a2c9bf18`, `2e8633da`) nothing was needed here:
+  the selection never goes through a shell, paths are `PathBuf`, and there is no command history.

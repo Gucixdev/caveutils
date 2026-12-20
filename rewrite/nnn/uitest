@@ -242,6 +242,9 @@ S = {
     "escape-alt": ("plain", ["$NNN_TMPFILE=LASTD", ALIAS], [["Enter"], ["Esc", "Esc"]]),
 
     "keys-unused": ("plain", [ALIAS], [["BS"], ["j"], ["BS"], ["C-h"], ["j"]]),
+    "context-switch": ("plain", [ALIAS], [["2"], down(2), ["Enter"], ["1"], ["2"], ["C-i"], ["C-i"], ["3"], ["1"], ["2"], ["2"]]),
+    # keys that are not the C ones (w closes one context, R brings it back): shown with --show, not compared
+    "context-close": ("plain", [ALIAS], [["2"], down(2), ["Enter"], ["w"], ["w"], ["R"], ["R"], ["1"], ["w"], ["R"]]),
     "filter-bare": ("plain", [], [["/"], ["a"], [":"], ["Esc"], ["/"], ["C-l"], ["/"], [":"], ["a"], ["Esc"], ["Space"], ["a"]]),
     "filter-bare-hidden": ("plain", ["-H"], [["/"], ["/"], ["a"], ["BS"], ["/"], ["a"], ["Esc"]]),
     "filter-resize": ("plain", [ALIAS], [["/"], ["a"], ["@70x20"], ["l"], ["BS"], ["@90x10"], ["Esc"], ["@90x24"], ["/"], ["@40x24"]]),
@@ -374,6 +377,7 @@ S = {
 }
 
 SHELL_LINE = ("quit", "quit-failing", "quit-cd", "quit-cd-file", "quit-quoted", "escape-twice", "escape-alt")
+RUST_ONLY = ("context-close",)
 OPENS = ("opener", "opener-odd", "filter-enter", "run-edit", "run-shell", "run-open")
 SELECTS = tuple(n for n in S if n.startswith("select") and n not in ("select-empty",))
 # the screen left after these is compared too: it has what the program printed
@@ -636,7 +640,7 @@ def main():
         if not os.access(binary, os.X_OK):
             print(f"uitest: no program at {binary}")
             return 2
-    names = [n for n in S if not sys.argv[1:] or any(w in n for w in sys.argv[1:])]
+    names = [n for n in S if (not sys.argv[1:] and n not in RUST_ONLY) or any(w in n for w in sys.argv[1:])]
     failed = 0
     with ThreadPoolExecutor(6) as pool:
         for name, why, inert in pool.map(compare, names):
