@@ -30,6 +30,7 @@ Things GNU coreutils already does well are deliberately not reimplemented here.
 | `cloc` | counts lines of code per language: `cloc [--table \| --files] [ROOT]` |
 | `colorado` | stdin colorizer for log-level words, quoted strings, IPv4 addresses and numbers (the idea of grc/ccze, no config file) |
 | `dv` | disk view: sizes a directory recursively and prints the biggest entries first (a non-interactive slice of ncdu) |
+| `fuck` | fixes a mistyped command line without running it again: program, subcommand, flags and paths; modes `fuck flags`, `fuck argument`, `fuck sudo`, `fuck trash`; a bash/zsh function from `fuck init` |
 | `fzf` | fuzzy finder compatible with fzf 0.74's command line, in one file; see [fzf.md](docs/fzf.md) |
 | `gtop` | system monitor TUI (CPU/GPU, RAM, disk, net, processes); its palette commands are in `share/gtop/commands`; see [gtop.md](docs/gtop.md) |
 | `netcat` | minimal TCP pipe: `netcat HOST PORT` connects, `netcat -l PORT` listens for one connection, stdin/stdout both ways |

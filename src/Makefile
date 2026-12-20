@@ -17,7 +17,7 @@ OUT     ?= bin
 PREFIX  ?= /usr/local
 INC      = -Ideps -Ideps/utils -Ideps/libutil -Ideps/singlefile/abstract
 
-TOOLS   := cb cloc colorado dv fzf gtop netcat notts scenario shot snip tgates trash tree
+TOOLS   := cb cloc colorado dv fuck fzf gtop netcat notts scenario shot snip tgates trash tree
 INSTALL := $(TOOLS)
 
 LIBS_cb   = -lX11 -lwayland-client

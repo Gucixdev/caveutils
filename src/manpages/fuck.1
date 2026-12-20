@@ -1,0 +1,54 @@
+.TH FUCK 1 "2026-12-20" "notcoreutils" "notcoreutils Manual"
+.SH NAME
+fuck \- fix a command line you typed wrong
+.SH SYNOPSIS
+.B fuck
+[\fIMODE\fR]... \fB\-\-line\fR \fILINE\fR
+.br
+.B fuck init
+.SH DESCRIPTION
+Prints LINE with the mistakes fixed and exits 0, or exits 1 when there is nothing to fix.
+What it changed goes to standard error. It never runs the failed command again, so a
+fix cannot repeat a side effect. The fixes come from PATH, from the help of the program
+(run as \fBPROGRAM \-\-help\fR, or \fB\-h\fR for git, never with your arguments, two seconds at most)
+and from directory listings. Only the first simple command is read: everything from the
+first unquoted \fB| & ; < > ( )\fR on is copied unchanged.
+.PP
+\fBfuck init\fR prints a bash/zsh function named fuck. Put \fBeval "$(fuck init)"\fR in
+your shell startup file. The function takes the line before itself from the history,
+runs \fBfuck --line\fR on it with the words you gave, shows the result and asks
+\fBrun it? [Y/n]\fR, puts the fixed line in the history and runs it. With
+\fBFUCK_YES=1\fR it does not ask.
+.SH MODES
+With no mode, \fBcommand\fR, \fBsub\fR, \fBflags\fR and \fBargument\fR are used together.
+.TP
+.B command
+A program that is not found becomes the closest executable in PATH (\fBgti\fR to \fBgit\fR,
+\fBsl\fR to \fBls\fR). \fBcd..\fR becomes \fBcd ..\fR, and \fBgit git push\fR loses the repeat.
+.TP
+.B sub
+A mistyped subcommand becomes the closest one the program lists, read from its help
+(git: \fBgit \-\-list\-cmds\fR). Works for git, cargo, systemctl and the like.
+.TP
+.B flags
+A flag that the program does not list becomes the closest one that it does:
+\fB\-\-verbos\fR to \fB\-\-verbose\fR, \fB\-verbose\fR to \fB\-\-verbose\fR. For
+\fBgit commit \-\-amnd\fR the help of \fBgit commit\fR is read. Bundled short flags such as \fB\-la\fR are left alone.
+.TP
+.B argument
+A path that does not exist becomes the closest existing one, one component at a time and
+ignoring case, for programs that take files (cd, ls, cat, cp, mv, vim, ...). The target of cp, mv and ln may be new
+and is left alone. Words with $, * or other shell syntax are left alone.
+.TP
+.B sudo
+Puts sudo in front.
+.TP
+.B trash
+Turns rm into trash and drops its \-r \-f \-i \-v \-d flags.
+.PP
+A correction is made only when exactly one candidate is the nearest and it is one or two
+edits away (a swap of two letters counts as one).
+.SH EXIT STATUS
+0 corrected line printed, 1 nothing to fix, 2 wrong usage.
+.SH SEE ALSO
+\fBtrash\fR(1), thefuck (github.com/nvbn/thefuck), which fixes by running the command again and reading its error message

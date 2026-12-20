@@ -159,6 +159,67 @@ fi
 unset XDG_DATA_HOME
 cd "$T" || exit 1
 
+# ---------------------------------------------------------------- fuck
+echo "== fuck"
+stubs=$T/stubs; mkdir -p "$stubs"
+cat > "$stubs/mytool" <<'EOS'
+#!/bin/sh
+case "$1" in
+--help) cat <<EOF
+Usage: mytool [OPTIONS] COMMAND
+
+Commands:
+  build    Compile it
+  commit   Save it
+  clone    Copy it
+  status   Show it
+  push, p  Send it
+
+Options:
+  -v, --verbose      talk
+      --output=FILE  where
+EOF
+;;
+build) echo built ;;
+commit) [ "$2" = --help ] && printf '  --amend            redo\n  -m, --message=MSG  text\n' ;;
+esac
+EOS
+printf '#!/bin/sh\nsleep 30\n' > "$stubs/sleeper"
+chmod +x "$stubs/mytool" "$stubs/sleeper"
+FP="$stubs:/usr/bin:/bin"
+fk() { PATH=$FP "$BIN/fuck" "$@" 2> /dev/null; }
+mkdir -p fk/Documents && cd fk || exit 1
+printf n > Documents/notes.txt; printf m > 'My File.txt'
+same "fuck: program name" "mytool build" "$(fk --line 'mytol build')"
+same "fuck: swap of two letters" "mytool build" "$(fk --line 'mtyool build')"
+same "fuck: subcommand" "mytool build" "$(fk --line 'mytool bild')"
+same "fuck: subcommand and flag of the subcommand" "mytool commit --amend" "$(fk --line 'mytool comit --amnd')"
+same "fuck: long flag" "mytool --verbose build" "$(fk --line 'mytool --verbos build')"
+same "fuck: flag with =value" "mytool --output=a build" "$(fk --line 'mytool --outpt=a build')"
+same "fuck: one dash for a long flag" "mytool --verbose build" "$(fk --line 'mytool -verbose build')"
+rc "fuck: correct line has nothing to fix" 1 env PATH="$FP" "$BIN/fuck" --line 'mytool build --verbose'
+rc "fuck: bundled short flags are left alone" 1 env PATH="$FP" "$BIN/fuck" --line 'ls -la'
+same "fuck: repeated program" "mytool build" "$(fk --line 'mytool mytool build')"
+same "fuck: missing space" "cd .." "$(fk --line 'cd..')"
+same "fuck: path" "cat Documents/notes.txt" "$(fk --line 'cat Docuemnts/notes.txt')"
+same "fuck: path with a space is quoted" "cat 'My File.txt'" "$(fk --line 'cat "My Fil.txt"')"
+same "fuck: cd" "cd Documents" "$(fk --line 'cd Documnts')"
+same "fuck: the target of cp may be new" "cp Documents/notes.txt Documents/new.txt" "$(fk --line 'cp Documets/notes.txt Documents/new.txt')"
+same "fuck: the rest after a pipe is kept" "mytool build | wc -l" "$(fk --line 'mytol build | wc -l')"
+same "fuck: only the asked mode, the subcommand stays" "mytool --verbose bild" "$(fk flags --line 'mytool --verbos bild')"
+same "fuck: sudo" "sudo mytool build" "$(fk sudo --line 'mytool build')"
+same "fuck: rm becomes trash" "trash x y" "$(fk trash --line 'rm -rf x y')"
+rc "fuck: unknown word" 2 env PATH="$FP" "$BIN/fuck" bogus --line 'x'
+rc "fuck: no line" 2 env PATH="$FP" "$BIN/fuck"
+rc "fuck: a lone quote is an empty word" 1 env PATH="$FP" "$BIN/fuck" --line '"' 
+t0=$(date +%s); fk --line 'sleeper --hlp' > /dev/null; t1=$(date +%s)
+[ $((t1 - t0)) -le 4 ] && ok || bad "fuck: a help that never ends is cut off" "$((t1 - t0)) s"
+if have bash; then
+	got=$(PATH="$BIN:$FP" HISTFILE=/dev/null FUCK_YES=1 bash -c 'set -o history; eval "$(fuck init)"; history -s "mytol build"; history -s "fuck"; fuck' 2> /dev/null)
+	same "fuck: the shell function runs the fixed line" "built" "$got"
+fi
+cd "$T" || exit 1
+
 # ---------------------------------------------------------------- tree
 echo "== tree (vs the real tree)"
 if have tree && [ -x "$OLDPWD/tree-test" ]; then
