@@ -846,15 +846,13 @@ static const char * const toks[] = {
 #define P_CPMVFMT 0
 #define P_CPMVRNM 1
 #define P_ARCHIVE 2
-#define P_REPLACE 3
-#define P_ARCHIVE_CMD 4
+#define P_ARCHIVE_CMD 3
 
 static const char * const patterns[] = {
 	SED" -i 's|^\\(\\(.*/\\)\\(.*\\)$\\)|#\\1\\n\\3|' '%s'",
 	SED" 's|^\\([^#/][^/]\\?.*\\)$|%s/\\1|;s|^#\\(/.*\\)$|\\1|' "
 		"'%s' | tr '\\n' '\\0' | xargs -0 -n2 sh -c '%s \"$0\" \"$@\" < /dev/tty'",
 	"\\.(7z|bz|bz2|cab|cpio|gz|iso|jar|lz|lz4|lzma|rar|tar|taz|tbz|tbz2|tgz|txz|tzst|xz|z|zip|zipx|zst)$", /* archives: zip/tar via unzip/tar, rar via unrar or 7z, the rest via bsdtar or 7z */
-	SED" -i 's|^%s\\(.*\\)$|%s\\1|' '%s'",
 	"xargs -0 %s %s < %s",
 };
 
@@ -1116,7 +1114,10 @@ static char *get_cwd_entry(const char *restrict cwdpath, char *entrypath, size_t
 	size_t len = xstrlen(cwdpath);
 	char *end;
 
-	if (!is_prefix(entrypath, cwdpath, len))
+	if (istopdir(cwdpath))
+		len = 0; /* "/" already ends with the separator */
+
+	if (!is_prefix(entrypath, cwdpath, len) || entrypath[len] != '/')
 		return NULL;
 
 	entrypath += len + 1; /* Add 1 for trailing / */
@@ -1351,6 +1352,10 @@ static char *abspath(const char *filepath, char *cwd, char *buf)
 		dst_size = xstrsncpy(resolved_path, cwd, cwd_size + 1) - 1;
 		if (allocated)
 			free(cwd);
+
+		/* Drop the trailing '/' of cwd ("/" itself) so it is not doubled */
+		if (dst_size && resolved_path[dst_size - 1] == '/')
+			resolved_path[--dst_size] = '\0';
 	} else
 		resolved_path[0] = '\0';
 
@@ -2162,10 +2167,6 @@ static void rmtmpfile(void)
 
 static void endselection(bool endselmode)
 {
-	int fd;
-	ssize_t count;
-	char buf[sizeof(patterns[P_REPLACE]) + PATH_MAX + (TMP_LEN_MAX << 1)];
-
 	if (endselmode && g_state.selmode)
 		g_state.selmode = 0;
 
@@ -2173,51 +2174,49 @@ static void endselection(bool endselmode)
 	if (!listpath || !selbufpos)
 		return;
 
-	fd = create_tmp_file();
-	if (fd == -1) {
-		DPRINTF_S("couldn't create tmp file");
-		return;
-	}
+	size_t len, alloclen = 0, prefixlen = xstrlen(listroot), initlen = xstrlen(listpath);
+	char *pbuf = pselbuf, *end = pselbuf + selbufpos, *buf, *dst;
 
-	seltofile(fd, NULL, NEWLINE);
-	if (close(fd)) {
-		DPRINTF_S(strerror(errno));
-		printwarn(NULL);
-		return;
-	}
-
-	snprintf(buf, sizeof(buf), patterns[P_REPLACE], listpath, listroot, g_tmpfpath);
-	spawn_sh_exec(buf);
-
-	fd = open(g_tmpfpath, O_RDONLY);
-	if (fd == -1) {
-		DPRINTF_S(strerror(errno));
-		printwarn(NULL);
-		rmtmpfile();
-		return;
-	}
-
-	count = read(fd, pselbuf, selbuflen);
-	if (count < 0) {
-		DPRINTF_S(strerror(errno));
-		printwarn(NULL);
-		if (close(fd) || unlink(g_tmpfpath)) {
-			DPRINTF_S(strerror(errno));
+	/* Size the translated selection before replacing any paths. */
+	while (pbuf < end) {
+		len = xstrlen(pbuf) + 1;
+		if (is_prefix(pbuf, listpath, initlen)
+		    && (pbuf[initlen] == '/' || pbuf[initlen] == '\0'))
+			len = len - initlen + prefixlen;
+		if (len > UINT_MAX - alloclen) {
+			errno = ENOMEM;
+			errexit();
 		}
-		return;
+		alloclen += len;
+		pbuf += xstrlen(pbuf) + 1;
 	}
 
-	if (close(fd) || unlink(g_tmpfpath)) {
-		DPRINTF_S(strerror(errno));
-		printwarn(NULL);
+	if (!alloclen)
 		return;
+
+	buf = malloc(alloclen);
+	if (!buf)
+		errexit();
+
+	/* Keep filesystem names literal and preserve the NUL separators. */
+	for (pbuf = pselbuf, dst = buf; pbuf < end; pbuf += len) {
+		len = xstrlen(pbuf) + 1;
+		if (is_prefix(pbuf, listpath, initlen)
+		    && (pbuf[initlen] == '/' || pbuf[initlen] == '\0')) {
+			memcpy(dst, listroot, prefixlen); // NOLINT
+			dst += prefixlen;
+			memcpy(dst, pbuf + initlen, len - initlen);
+			dst += len - initlen;
+		} else {
+			memcpy(dst, pbuf, len);
+			dst += len;
+		}
 	}
 
-	selbufpos = count;
-	pselbuf[--count] = '\0';
-	for (--count; count > 0; --count)
-		if (pselbuf[count] == '\n' && pselbuf[count+1] == '/')
-			pselbuf[count] = '\0';
+	free(pselbuf);
+	pselbuf = buf;
+	selbufpos = selbuflen = alloclen;
+	findselpos = NULL;
 
 	writesel(pselbuf, selbufpos - 1);
 }
@@ -3257,15 +3256,16 @@ cleanup:
 
 static void write_lastdir(const char *curpath, const char *outfile)
 {
-	bool tilde = false, ok = false;
-	if (!outfile)
-		xstrsncpy(cfgpath + xstrlen(cfgpath), "/.lastd", 8);
+	bool use_g_buf = false, ok = false;
+	if (!outfile) {
+		mkpath(cfgpath, ".lastd", g_buf);
+		use_g_buf = true;
+	}
 	else
-		tilde = convert_tilde(outfile, g_buf);
+		use_g_buf = convert_tilde(outfile, g_buf);
 
-	int fd = open(outfile
-			? (tilde ? g_buf : outfile)
-			: cfgpath, O_CREAT | O_WRONLY | O_TRUNC, S_IWUSR | S_IRUSR);
+	int fd = open(use_g_buf ? g_buf : outfile,
+			O_CREAT | O_WRONLY | O_TRUNC, S_IWUSR | S_IRUSR);
 	if (fd >= 0) {
 		char *bufptr = g_buf;
 		size_t buflen = sizeof(g_buf) - 3;
