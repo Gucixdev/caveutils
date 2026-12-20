@@ -1,0 +1,652 @@
+#!/usr/bin/env -S python3 -I
+"""uitest - the file manager on a screen: the Rust nnn and the C one, given the same keys in private feet sessions on
+the same made-up tree, have to show the same cells (text, colours, attributes, cursor), keep the same selection file,
+leave with the same exit code, write the same line for the shell, print the same and start the opener on the same files.
+
+    nnn/uitest [NAME...]            run all scenarios, or those whose name contains NAME
+    nnn/uitest --show BIN NAME      print the screens one program shows (BIN: rs, c or a path)
+
+Env: RS_NNN (default target/release/nnn), C_NNN (default ../nnn/nnn), FEET (default the feet on PATH). Trees, HOME and
+the sessions' sockets are in a temporary directory; no file of the user's is listed or written.
+The clock, the date and the free space in the corner are masked.
+
+Where the C version is wrong the port does not follow it, and these cases are left out here: a name that is not UTF-8
+is invisible in C; ctrl-q never reaches it (the terminal takes it for flow control); at 36 to 39 columns, where neither
+shows names, a letter of one leaks under the list; at 16 columns or fewer a move draws two lines of the list again.
+Two files that hash to one slot of the C line cache are counted over and over: the trees with many files give them an
+ending that is not counted, and a run in which the C total stays incomplete is tried again.
+Not ported on purpose: C makes the missing directories of a path it is given.
+"""
+import hashlib, importlib.machinery, importlib.util, os, re, shlex, shutil, stat, sys, time
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+RS = os.environ.get("RS_NNN", os.path.join(ROOT, "target/release/nnn"))
+C = os.environ.get("C_NNN", os.path.join(os.path.dirname(ROOT), "nnn/nnn"))
+
+# the private terminals and the reading of their screens are those of the fzf test
+_loader = importlib.machinery.SourceFileLoader("fzf_uitest", os.path.join(ROOT, "fzf/uitest"))
+base = importlib.util.module_from_spec(importlib.util.spec_from_loader("fzf_uitest", _loader))
+_loader.exec_module(base)
+
+# both programs put the terminal into the application mode of the arrows
+KEYS = {"Up": "\x1bOA", "Down": "\x1bOB", "Right": "\x1bOC", "Left": "\x1bOD", "Home": "\x1bOH", "End": "\x1bOF",
+        "PageUp": "\x1b[5~", "PageDown": "\x1b[6~", "Enter": "\r", "BS": "\x7f", "Esc": "\x1b", "Space": " ", "Delete": "\x1b[3~"}
+
+def key_bytes(name):
+    return KEYS[name] if name in KEYS else base.key_bytes(name)
+
+def write(path, size, text="x = 1\n"):
+    with open(path, "w") as f:
+        f.write((text * (size // len(text) + 1))[:size])
+
+def settle_times(tree):
+    for dirpath, dirs, files in os.walk(tree, topdown=False):
+        for name in files + dirs + ["."]:
+            os.utime(os.path.join(dirpath, name), (1700000000, 1700000000), follow_symlinks=False)
+
+def plain(tree):
+    for d in ("docs", "src/deep/er", ".git"):
+        os.makedirs(os.path.join(tree, d))
+    for name, size in [("alpha.txt", 12), ("Beta.md", 6200), ("gamma.c", 90000), (".hidden", 3), ("run.sh", 40),
+                       ("file2", 1), ("file10", 1), ("żółw.png", 2048), ("empty", 0), ("docs/one", 6), ("docs/two", 12),
+                       ("src/main.rs", 600), ("src/deep/er/leaf", 7)]:
+        write(os.path.join(tree, name), size)
+    os.chmod(os.path.join(tree, "run.sh"), 0o755)
+    os.symlink("alpha.txt", os.path.join(tree, "link"))
+    os.symlink("nowhere", os.path.join(tree, "broken"))
+    os.symlink("docs", os.path.join(tree, "todocs"))
+
+def many(tree):
+    os.makedirs(os.path.join(tree, "a_dir/inner"))
+    os.makedirs(os.path.join(tree, "b_dir"))
+    for i in range(1, 101):
+        write(os.path.join(tree, f"item{i}.bin"), i * 7)
+    for i in range(1, 31):
+        write(os.path.join(tree, f"a_dir/sub{i}.bin"), 12)
+
+def odd(tree):
+    os.makedirs(os.path.join(tree, "nothing"))
+    os.makedirs(os.path.join(tree, "it's a dir"))
+    os.makedirs(os.path.join(tree, "onlyhidden"))
+    write(os.path.join(tree, "onlyhidden/.one"), 4)
+    os.makedirs(os.path.join(tree, "sticky"))
+    os.chmod(os.path.join(tree, "sticky"), 0o1777)
+    os.makedirs(os.path.join(tree, "shared"))
+    os.chmod(os.path.join(tree, "shared"), 0o2775)
+    for name, mode in [("setuid", 0o4755), ("setuid_noexec", 0o4644), ("setgid", 0o2755), ("setgid_noexec", 0o2644),
+                       ("nobody", 0o000), ("stickyfile", 0o1644)]:
+        write(os.path.join(tree, name), 20)
+        os.chmod(os.path.join(tree, name), mode)
+    for name, size in [("k1", 1023), ("k2", 1024), ("k3", 1025), ("m1", 1101005), ("m2", 5 << 20), ("g1", 3 << 30),
+                       ("t1", 5 << 40)]:
+        with open(os.path.join(tree, name), "wb") as f:
+            f.truncate(size)
+    write(os.path.join(tree, "hard"), 30)
+    os.link(os.path.join(tree, "hard"), os.path.join(tree, "hard2"))
+    os.mkfifo(os.path.join(tree, "pipe"))
+    os.mknod(os.path.join(tree, "sock"), stat.S_IFSOCK | 0o644)
+    for name in ["with space", "it's", "new\nline", "tab\there", "esc\x1b[31m", "e\u0301combining", "中文名字.txt",
+                 "w" * 120 + ".longext", "中" * 60, "noext.", ".dotonly.conf", "a.b.c.tar.gz", "UPPER.TXT",
+                 "x.verylongextension"]:
+        write(os.path.join(tree, name), 18 if name == "with space" else 0)
+    write(os.path.join(tree, "unterminated"), 9, "ab\ncd")
+    with open(os.path.join(tree, "zeros"), "wb") as f:
+        f.write(b"a\0b\n")
+    for target, name in [("nothing", "dirlink"), ("hard", "filelink"), ("dirlink", "chain"), ("self", "self"),
+                         ("pipe", "pipelink")]:
+        os.symlink(target, os.path.join(tree, name))
+    os.makedirs(os.path.join(tree, "closed"))
+    os.chmod(os.path.join(tree, "closed"), 0o000)
+    deep = os.path.join(tree, "a_rather_long_directory_name/and_another_long_one/then_a_third_of_them/the_last_one")
+    os.makedirs(deep)
+    write(os.path.join(deep, "bottom"), 5)
+
+def ops(tree):
+    """Two directories with a file of one name each, and what is needed to copy, move, trash and rename."""
+    for d in ("a/dir", "b", "locked", "empty_dir"):
+        os.makedirs(os.path.join(tree, d))
+    for name, text in [("a/same", "from a\n"), ("b/same", "from b, which is longer\n"), ("a/only", "only a\n"), ("a/dir/x", "x\n"),
+                       ("b/other", "o\n"), ("top1", "1\n"), ("top2", "22\n"), ("top3", "333\n"), ("with space", "s\n"),
+                       ("it's", "q\n"), ("locked/inside", "i\n")]:
+        write(os.path.join(tree, name), len(text), text)
+    os.symlink("top1", os.path.join(tree, "toplink"))
+    os.chmod(os.path.join(tree, "locked"), 0o555)
+
+def pv(tree):
+    """What the preview pane shows: text of every shape, binaries, a tar, links, trees of directories."""
+    j = lambda *p: os.path.join(tree, *p)
+    for d in ("deep/a/b/c/d/e", "wide", "weird", ".dot", "emptydir", "closed"):
+        os.makedirs(j(d))
+    for i in range(60):
+        os.makedirs(j("wide", f"d{i:02}", "in"))
+        write(j("wide", f"d{i:02}", "f"), 3)
+    write(j("deep/a/b/c/d/e/f.txt"), 4)
+    write(j("deep/a/top.txt"), 4)
+    for name in ("it's", "with space", "中文", "UPPER", "a" * 70):
+        write(j("weird", name), 3)
+    write(j(".dot/inner"), 3)
+    write(j(".dotfile"), 3)
+    write(j("closed/x"), 3)
+    os.chmod(j("closed"), 0)
+    long = ("abcdefghij" * 20 + "\n") + "x" * 5000 + "\nafter the long one\n" + "a\tb\tc\n" + "\x1b[1;31mred\x1b[0m plain \x1b[2Kcut\n"
+    long += "dos line\r\nbell \x07 form\x0c feed\n" + "中文" * 40 + "\n" + "é" * 100 + "\n" + "\n\n" + "ä" * 44 + "\n"
+    long += "z" * 600 + "\0" + "not shown\n"
+    with open(j("long.txt"), "w") as f:
+        f.write(long)
+    with open(j("big.txt"), "w") as f:
+        f.write("".join(f"line {n}\n" for n in range(6000)))
+    write(j("short.txt"), 11, "one\ntwo\n3\n")
+    write(j("noeol"), 5, "abcde")
+    write(j("tall.txt"), 80, "r\n")
+    write(j("empty"), 0)
+    for name, head in [("elf.bin", b"\x7fELF"), ("doc.pdf", b"%PDF-1.4\n"), ("pack.zip", b"PK\x03\x04"), ("data.db", b"SQLite format 3\0"), ("gz.gz", b"\x1f\x8b\x08"),
+                       ("zeros", b"a\0b\n"), ("ctl", b"abc\x01def\n"), ("sync", b"\xff\xfbxx")]:
+        with open(j(name), "wb") as f:
+            f.write(head + bytes(range(65, 91)) * 4)
+    import io, tarfile
+    with tarfile.open(j("some.tar"), "w") as t:
+        for name, text in (("one", b"1\n"), ("two", b"22\n")):
+            info = tarfile.TarInfo(name)
+            info.size, info.mtime, info.mode = len(text), 1700000000, 0o644
+            t.addfile(info, io.BytesIO(text))
+    write(j("secret"), 10)
+    os.chmod(j("secret"), 0)
+    os.mkfifo(j("pipe"))
+    for target, name in [("long.txt", "link-text"), ("deep", "link-dir"), ("nowhere", "link-broken"), ("link-text", "link-chain"),
+                         ("pipe", "link-pipe"), ("zeros", "link-bin"), ("empty", "link-empty")]:
+        os.symlink(target, j(name))
+    os.symlink("a" * 60 + "/" + "b" * 60, j("link-long"))
+
+TREES = {"plain": plain, "many": many, "odd": odd, "ops": ops, "pv": pv}
+ALIAS = "-Hdiu"
+
+def down(n):
+    return ["j"] * n
+
+# name: (tree, arguments, steps[, (columns, rows)]); a step is one list of keys, the screen is compared after each.
+# A key is a name out of KEYS, C-x or M-x, anything else is typed as it is; "@WxH" resizes the screen.
+# "$NAME=VALUE" ahead of the options goes into the environment; TREE in an argument is the tree.
+S = {
+    "start": ("plain", [ALIAS], []),
+    "start-bare": ("plain", [], []),
+    "start-hidden-only": ("plain", ["-H"], []),
+    "start-info": ("plain", ["-i"], [["j"], ["j"], down(3), down(4), ["G"]]),
+    "move": ("plain", [ALIAS], [["j"], ["j"], ["k"], ["Down"], ["Up"], ["Up"], ["Up"], ["Down"], ["G"], ["j"], ["g"], ["End"], ["Home"], ["C-e"], ["C-a"]]),
+    "no-rollover": ("plain", ["-HR"], [["k"], ["G"], ["j"], ["g"]]),
+    "scroll": ("many", [ALIAS], [down(5), down(8), down(5), down(40), ["k"] * 12, ["k"] * 8, ["G"], ["k"] * 3, ["g"], ["k"], ["k"], ["j"], ["j"]]),
+    "pages": ("many", [ALIAS], [["PageDown"], ["PageDown"], ["PageUp"], ["C-d"], ["C-d"], ["C-u"], ["PageUp"], ["PageUp"], ["PageUp"],
+                              ["G"], ["PageDown"], ["PageDown"], ["C-d"], ["C-u"], ["g"], ["C-u"], ["PageUp"]]),
+    "scroll-into": ("many", [ALIAS], [["j"], ["j"], ["Up"], ["Up"], ["Enter"], down(20), ["Left"], ["Enter"], ["Left"], down(50), ["g"], ["Enter"], ["Left"]]),
+    "enter": ("plain", [ALIAS], [down(2), ["Enter"], ["j"], ["Left"], ["j"], ["Right"], ["Left"], ["Left"], ["Enter"]]),
+    "dirlink": ("plain", [ALIAS], [["G"], ["k"] * 1, ["Enter"], ["Left"]]),
+    "up-to-root": ("plain", [], [["Left"], ["Left"]]),
+    "go": ("plain", [ALIAS], [["~"], ["~"], ["`"], ["`"], ["-"], ["@"], ["@"], ["-"], ["-"], ["~"], ["@"]]),
+    "go-nowhere": ("plain", [ALIAS], [["-"], ["j"], ["@"]]),
+    "toggles": ("plain", [], [["."], ["j"], ["j"], ["."], ["h"], ["h"], ["l"], ["l"], ["d"], ["j"], ["d"], ["C-l"]]),
+    "toggle-keeps": ("many", [], [down(40), ["."], ["l"], ["d"], ["d"]]),
+    "caption": ("many", [ALIAS], [down(30), ["C"], ["j"], ["C"], ["G"], ["C"], ["C"]]),
+    "caption-env": ("plain", ["$NNN_CAPTION=0", ALIAS], [["C"]]),
+    "young": ("plain", [ALIAS], [["C-y"], ["C-y"]]),
+    "empty-dirs": ("odd", [], [["Enter"], ["Enter"], ["Left"]]),
+    "odd": ("odd", [ALIAS], [down(5), down(8), down(8), down(8), down(8), down(8), ["G"], ["k"] * 3], (90, 24)),
+    "odd-each": ("odd", [ALIAS], [["j"]] * 52, (100, 20)),
+    "odd-plain": ("odd", ["-d"], [down(15), down(15), down(15)], (90, 24)),
+    "odd-wide": ("odd", [ALIAS], [["G"], ["PageUp"]], (160, 30)),
+    "closed": ("odd", [], [["G"], ["g"], ["j"], ["Enter"], ["j"]]),
+    "deep": ("odd", [ALIAS], [["Enter"], ["Enter"], ["Enter"], ["Enter"], ["Left"]], (60, 20)),
+    "deep-narrow": ("odd", [ALIAS], [["Enter"], ["Enter"], ["Enter"], ["Enter"]], (34, 20)),
+    "narrow-70": ("plain", [ALIAS], [["j"]], (70, 20)),
+    "narrow-56": ("plain", [ALIAS], [["j"]], (56, 20)),
+    "narrow-49": ("plain", [ALIAS], [["j"]], (49, 20)),
+    "narrow-48": ("plain", [ALIAS], [["j"]], (48, 20)),
+    "narrow-40": ("plain", [ALIAS], [["j"]], (40, 20)),
+    "narrow-35": ("plain", [ALIAS], [["j"]], (35, 20)),
+    "narrow-24": ("plain", [ALIAS], [["j"]], (24, 20)),
+    "narrow-17": ("plain", [ALIAS], [["j"]], (17, 20)),
+    "narrow-16": ("plain", [ALIAS], [], (16, 20)),
+    "low-12": ("plain", [ALIAS], [["G"]], (90, 12)),
+    "low-11": ("plain", [ALIAS], [["G"]], (90, 11)),
+    "low-8": ("many", [ALIAS], [down(6), ["PageDown"], ["G"], ["g"]], (90, 8)),
+    "resize": ("many", [ALIAS], [down(20), ["@90x12"], ["@50x30"], ["@90x24"], ["G"], ["@90x10"], ["g"]]),
+    "path-dir": ("plain", ["-H", "TREE/src"], [["Left"]]),
+    "path-file": ("plain", ["-H", "TREE/gamma.c"], [["@"]]),
+    "path-file-away": ("plain", ["-H", "TREE/src/main.rs"], [["@"], ["@"], ["-"]]),
+    "path-hidden": ("plain", ["TREE/.hidden"], [["."]]),
+    "path-hidden-dir": ("plain", ["TREE/.git"], [["Left"]]),
+    "path-url": ("plain", ["file://TREE/src"], []),
+    "path-missing": ("plain", ["TREE/src/nothing"], [["j"]]),
+    "path-relative": ("plain", ["src/../docs/./"], [["Left"]]),
+    "colours": ("plain", ["$NNN_COLORS=#0a1b2c3d;1234", "$NNN_FCOLORS=010203040506070809000b0c", ALIAS], [["Enter"], ["Left"]]),
+    "colours-none": ("plain", ["$NNN_COLORS=", "$NNN_FCOLORS=", ALIAS], [["G"]]),
+    "bar": ("plain", ["$NNN_BAR=items cloc", ALIAS], [["Enter"]]),
+    "bar-empty": ("plain", ["$NNN_BAR= ", ALIAS], []),
+    "quit": ("plain", ["$NNN_TMPFILE=LASTD", ALIAS], [["Enter"], ["q"]]),
+    "quit-plain": ("plain", [ALIAS], [["Enter"], ["q"]]),
+    "quit-failing": ("plain", ["$NNN_TMPFILE=LASTD", ALIAS], [["Q"]]),
+    "quit-cd": ("plain", [ALIAS], [["Enter"], ["C-g"]]),
+    "quit-cd-file": ("odd", ["$NNN_TMPFILE=LASTD", ALIAS, "TREE/it's"], [["C-g"]]),
+    "quit-quoted": ("odd", ["$NNN_TMPFILE=LASTD", ALIAS, "TREE/it's a dir"], [["q"]]),
+    "quit-stay": ("plain", ["$NNN_TMPFILE=LASTD", ALIAS], [["M-q"]]),
+    "enter-broken": ("plain", [ALIAS], [down(7), ["Enter"], ["j"], ["Enter"], ["k"]]),
+    "enter-empty": ("plain", [ALIAS, "TREE/empty"], [["Enter"]]),
+    "enter-pipe": ("odd", [ALIAS, "TREE/pipe"], [["Enter"], ["j"]]),
+    "enter-pipe-link": ("odd", [ALIAS, "TREE/pipelink"], [["Enter"]]),
+    "enter-socket": ("odd", [ALIAS, "TREE/sock"], [["Enter"]]),
+    "enter-loop": ("odd", [ALIAS, "TREE/self"], [["Enter"]]),
+    "enter-chain": ("odd", [ALIAS, "TREE/chain"], [["Enter"], ["Left"]]),
+    "opener": ("plain", ["$NNN_OPENER=OPENER", ALIAS], [["G"], ["Enter"], ["g"], down(5), ["Right"], ["j"], ["Enter"], ["q"]]),
+    "opener-odd": ("odd", ["$NNN_OPENER=OPENER", "TREE/with space"], [["Enter"], ["q"]]),
+    "escape-twice": ("plain", ["$NNN_TMPFILE=LASTD", ALIAS], [["Esc"], ["j"], ["Esc"], ["Esc"]]),
+    "escape-alt": ("plain", ["$NNN_TMPFILE=LASTD", ALIAS], [["Enter"], ["Esc", "Esc"]]),
+
+    "keys-unused": ("plain", [ALIAS], [["BS"], ["j"], ["BS"], ["C-h"], ["j"]]),
+    "filter-bare": ("plain", [], [["/"], ["a"], [":"], ["Esc"], ["/"], ["C-l"], ["/"], [":"], ["a"], ["Esc"], ["Space"], ["a"]]),
+    "filter-bare-hidden": ("plain", ["-H"], [["/"], ["/"], ["a"], ["BS"], ["/"], ["a"], ["Esc"]]),
+    "filter-resize": ("plain", [ALIAS], [["/"], ["a"], ["@70x20"], ["l"], ["BS"], ["@90x10"], ["Esc"], ["@90x24"], ["/"], ["@40x24"]]),
+    "filter-at-once": ("plain", [ALIAS], [["G"], ["/ru\r"], ["/al\x7f\x7f"], ["doc"], ["  "]]),
+    "filter-type": ("plain", [ALIAS], [["/"], ["t"], ["x"], ["t"], ["BS"], ["BS"], ["BS"], ["A"]]),
+    "filter-empty": ("plain", [ALIAS], [["j"], ["/"], ["BS"], ["a"], ["BS"], ["BS"]]),
+    "filter-enter": ("plain", ["$NNN_OPENER=OPENER", ALIAS], [["/"], ["g"], ["a"], ["Enter"], ["j"], ["C-l"], ["q"]]),
+    "filter-move": ("plain", [ALIAS], [["/"], ["a"], ["Down"], ["j"], ["j"], ["G"], ["d"], ["d"], ["C-l"]]),
+    "filter-escape": ("plain", [ALIAS], [["/"], ["a"], ["Esc"], ["j"], ["/"], ["t"], ["Esc"], ["/"], ["C-l"], ["C-l"], ["C-l"]]),
+    "filter-none": ("plain", [ALIAS], [["/"], ["q"], ["q"], ["a"], ["q"], ["BS"]]),
+    "filter-into": ("plain", [ALIAS], [["/"], ["s"], ["r"], ["/"], ["m"], ["Left"], ["Left"]]),
+    "filter-exact": ("plain", [ALIAS], [["/"], ["d"], ["o"], ["c"], ["s"], ["/"]]),
+    "filter-cd": ("plain", [ALIAS], [["j"], ["/"], ["d"], ["o"], ["Enter"], ["/"], ["o"], ["Left"]]),
+    "filter-go": ("plain", [ALIAS], [["/"], ["a"], ["Esc"], ["~"], ["/"], ["a"], ["Left"], ["Right"]]),
+    "filter-hidden": ("plain", [ALIAS], [["/"], ["a"], ["Esc"], ["."], ["/"], ["h"], ["Esc"], ["l"]]),
+    "filter-fuzzy": ("plain", [ALIAS], [["/"], ["/"], ["a"], ["t"], ["BS"], ["BS"], ["g"], ["c"], ["Esc"], ["/"], ["/"], ["t"], ["x"]]),
+    "filter-regex": ("plain", [ALIAS], [["/"], ["/"], ["/"], ["^"], ["["], ["a"], ["b"], ["]"], ["Esc"], ["/"], ["."], ["c"], ["$"]]),
+    "filter-modes": ("plain", [ALIAS], [["/"], ["/"], ["/"], ["/"], ["B"], [":"], ["Esc"], ["/"], [":"], ["B"], ["BS"], [":"], ["b"]]),
+    "filter-case": ("plain", [ALIAS], [["/"], [":"], ["b"], ["Esc"], ["/"], ["b"]]),
+    "filter-lines": ("plain", [ALIAS], [["/"], [">"], ["1"], ["0"], ["Esc"], ["/"], ["<"], ["="], ["2"], ["Esc"], ["/"], ["c"], ["l"], ["o"], ["c"], [":"], ["1"], ["k"]]),
+    "filter-many": ("many", [ALIAS], [down(40), ["/"], ["1"], ["1"], ["BS"], ["BS"], ["i"], ["Down"], ["PageDown"], ["G"], ["C-l"]]),
+    "filter-fuzzy-many": ("many", [ALIAS], [["/"], ["/"], ["i"], ["1"], ["b"], ["Down"], ["G"]]),
+    "filter-odd": ("odd", [ALIAS], [["/"], ["中"], ["BS"], ["i"], ["t"], ["'"], ["Esc"], ["/"], ["e"], ["s"], ["c"]], (90, 24)),
+    "filter-info": ("plain", ["-i"], [["/"], ["a"], ["l"], ["Esc"], ["j"]]),
+    "filter-long": ("many", [ALIAS], [["/", "i", "t", "e", "m", "1"], ["x"] , list("abcdefgh")]),
+    "filter-narrow": ("plain", [ALIAS], [["/"], ["a"], ["Esc"]], (30, 20)),
+
+    "select": ("plain", [ALIAS], [["Space"], ["Space"], ["+"], ["k"], ["Space"], ["G"], ["Space"], ["Space"], ["d"], ["d"]]),
+    "select-all": ("plain", [ALIAS], [["a"], ["a"], ["A"], ["Space"], ["A"], ["a"], ["a"]]),
+    "select-range": ("plain", [ALIAS], [["m"], down(3), ["m"], ["j"], ["m"], ["m"], down(2), ["m"], ["k"] * 4, ["m"]]),
+    "select-range-away": ("plain", [ALIAS], [["j"], ["m"], ["Enter"], ["m"], ["j"], ["Space"], ["m"], ["Space"]]),
+    "select-across": ("plain", [ALIAS], [["Space"], ["Enter"], ["Space"], ["Left"], ["a"], ["A"], ["Enter"], ["a"], ["A"], ["Left"], ["A"]]),
+    "select-reload": ("plain", [ALIAS], [["Space"], ["Space"], ["."], ["l"], ["l"], ["C-l"], ["a"], ["."]]),
+    "select-filtered": ("plain", [ALIAS], [["/"], ["t"], ["Esc"], ["a"], ["C-l"], ["A"], ["/"], ["a"], ["Esc"], ["A"], ["C-l"]]),
+    "select-size": ("plain", [ALIAS], [["S"], ["a"], ["S"], ["j"], ["A"], ["S"]]),
+    "select-empty": ("odd", [], [["Enter"], ["Space"], ["a"], ["A"], ["m"], ["S"]]),
+    "select-many": ("many", [ALIAS], [["a"], down(30), ["Space"], ["A"], ["Enter"], ["a"], ["Left"], ["a"]]),
+    "select-quit": ("plain", [ALIAS], [["Space"], ["q"]]),
+    "select-quit-failing": ("plain", [ALIAS], [["Space"], ["Enter"], ["a"], ["Q"]]),
+
+    "run-edit": ("ops", [ALIAS], [["j"], ["e"], ["G"], ["e"], ["Enter"], ["e"]]),
+    "run-edit-empty": ("ops", [ALIAS], [["j"] * 2, ["Enter"], ["e"], ["j"]]),
+    "run-edit-words": ("ops", [ALIAS, "$VISUAL=fakeedit -a  -b"], [["j"] * 3, ["e"]]),
+    "run-edit-fallback": ("ops", [ALIAS, "$-VISUAL", "$EDITOR=fakeedit"], [["j"], ["e"]]),
+    "run-edit-filter": ("ops", [ALIAS], [["/"], list("top"), ["Esc"], ["j"], ["e"], ["j"]]),
+    "run-shell": ("ops", [ALIAS, "$SHELL=fakeshell"], [["j"] * 2, ["!"], ["j"], ["!"], ["Enter"], ["!"], ["Left"], ["!"]]),
+    "run-shell-env": ("ops", ["-u", "$SHELL=fakeshell", "$NNNLVL=4"], [["Space"], ["!"], ["."], ["!"]]),
+    "run-shell-filter": ("ops", [ALIAS, "$SHELL=fakeshell"], [["/"], list("top"), ["Esc"], ["j"], ["!"], ["j"]]),
+    "run-shell-empty": ("ops", [ALIAS, "$SHELL=fakeshell"], [["j"] * 2, ["Enter"], ["!"]]),
+    "run-prompt": ("ops", [ALIAS], [["j"] * 3, ["]"], list("touch made"), ["Enter"], ["Enter"], list("touch -- a b"), ["Enter"], ["Enter"], ["Enter"]]),
+    "run-prompt-fail": ("ops", [ALIAS], [["j"], ["]"], list("false"), ["Enter"], ["Enter"], ["Esc"]]),
+    "run-prompt-each": ("ops", [ALIAS], [["Space"], ["j"], ["Space"], ["]"], list("touch %j.copy"), ["Enter"], ["Enter"], ["Enter"], ["a"], ["a"]]),
+    "run-prompt-all": ("ops", [ALIAS], [["j"], ["Space"], ["j"], ["Space"], ["]"], list("echo %J"), ["Enter"], ["Enter"], list("echo %J done"), ["Enter"], ["Enter"], ["Enter"]]),
+    "run-prompt-both": ("ops", [ALIAS], [["Space"], ["]"], list("echo %j %J"), ["Enter"]]),
+    "run-prompt-failed-each": ("ops", [ALIAS], [["Space"], ["]"], list("false %j"), ["Enter"], ["Enter"], ["Esc"]]),
+    "run-prompt-cancel": ("ops", [ALIAS], [["]"], ["Esc"], ["]"], ["Enter"], ["]"], list("abc"), ["C-u"], ["Enter"]]),
+    "run-prompt-edit": ("ops", [ALIAS], [["]"], list("ls zz"), ["BS"], ["BS"], ["C-a"], ["Delete"], ["Enter"], ["Enter"], ["Enter"]]),
+    "run-prompt-env": ("ops", [ALIAS], [["j"] * 2, ["]"], list("echo $nnn $d1 $NNN_INCLUDE_HIDDEN"), ["Enter"], ["Enter"], ["Enter"]]),
+    "run-prompt-filter": ("ops", [ALIAS], [["/"], list("top"), ["Esc"], ["j"], ["]"], list("touch top9"), ["Enter"], ["Enter"], ["Enter"]]),
+    "run-open": ("ops", [ALIAS], [["j"], ["o"], list("fakeedit -v"), ["Enter"], ["c"], ["o"], list("fakegui -w"), ["Enter"], ["g"], ["o"], list("fakegui"), ["Enter"], ["Enter"]]),
+    "run-open-cancel": ("ops", [ALIAS], [["o"], ["Esc"], ["o"], ["Enter"], ["o"], list("x/"), ["Enter"], ["o"], list("fakeedit"), ["Enter"], ["x"], ["o"], list("fakeedit"), ["Enter"], ["Esc"]]),
+    "run-open-empty": ("ops", [ALIAS], [["j"] * 2, ["Enter"], ["o"], ["C-o"]]),
+    "run-open-ctrl": ("ops", [ALIAS], [["j"], ["C-o"], list("fakeedit"), ["Enter"], ["c"]]),
+    "preview-on": ("plain", [ALIAS], [["P"], ["j"], ["P"], ["P"]]),
+    "preview-walk": ("pv", ["-Hdu"], [["P"]] + [["j"]] * 40, (140, 24)),
+    "preview-walk-up": ("pv", ["-Hdu"], [["G"], ["P"]] + [["k"]] * 36, (140, 24)),
+    "preview-plain": ("plain", [ALIAS], [["P"]] + [["j"]] * 16),
+    "preview-odd": ("odd", ["-Hdu"], [["P"]] + [["j"]] * 30 + [["G"], ["k"], ["k"]], (140, 24)),
+    "preview-enter": ("pv", [ALIAS], [["P"], ["Enter"], ["j"], ["Enter"], ["Left"], ["Left"], ["j"]]),
+    "preview-depth-1": ("pv", ["$NNN_TREE_DEPTH=1", ALIAS], [["P"], ["Enter"], ["Left"], ["j"], ["j"]]),
+    "preview-depth-2": ("pv", ["$NNN_TREE_DEPTH=2", ALIAS], [["P"], ["j"], ["j"]]),
+    "preview-depth-0": ("pv", ["$NNN_TREE_DEPTH=0", ALIAS], [["P"], ["j"]]),
+    "preview-depth-word": ("pv", ["$NNN_TREE_DEPTH=x", ALIAS], [["P"], ["j"]]),
+    "preview-depth-big": ("pv", ["$NNN_TREE_DEPTH=99", ALIAS], [["P"], ["j"], ["j"]]),
+    "preview-depth-minus": ("pv", ["$NNN_TREE_DEPTH=-4", ALIAS], [["P"], ["j"]]),
+    "preview-hidden": ("pv", ["-di"], [["P"], ["."], ["j"], ["."], ["j"]]),
+    "preview-hidden-dir": ("pv", ["-Hi"], [["P"], ["j"], ["j"], ["j"], ["."]]),
+    "preview-links": ("pv", [ALIAS, "-H"], [["P"], ["l"], ["j"], ["l"]]),
+    "preview-detail": ("pv", [ALIAS], [["P"], ["d"], ["j"], ["d"], ["C"], ["j"], ["C"]]),
+    "preview-filter": ("pv", [ALIAS], [["P"], ["/"], list("link"), ["j"], ["Esc"], ["/"], list("zzz"), ["Esc"]]),
+    "preview-select": ("pv", [ALIAS], [["P"], ["Space"], ["j"], ["Space"], ["a"], ["A"]]),
+    "preview-prompt": ("pv", [ALIAS], [["P"], ["j"], ["C-r"], list("abc"), ["Esc"], ["x"], ["n"], ["j"]]),
+    "preview-info": ("pv", ["-i"], [["P"], ["j"], ["j"], ["j"]]),
+    "preview-widths": ("pv", [ALIAS], [["P"], ["@60x24"], ["j"], ["@54x24"], ["@53x24"], ["@52x24"], ["@49x24"], ["@48x24"], ["@50x24"], ["@120x24"], ["@160x24"]]),
+    "preview-heights": ("pv", [ALIAS], [["P"], ["@90x10"], ["j"], ["@90x8"], ["@90x7"], ["@90x6"], ["@90x5"], ["@90x30"], ["@90x60"]]),
+    "preview-narrow-start": ("pv", [ALIAS], [["P"], ["j"], ["j"]], (50, 24)),
+    "preview-wide-start": ("pv", [ALIAS], [["P"], ["j"], ["j"], ["j"], ["j"]], (150, 30)),
+    "preview-empty-dir": ("pv", [ALIAS], [["P"], ["Enter"], ["Enter"], ["Left"]]),
+    "preview-nothing": ("odd", [ALIAS, "TREE/nothing"], [["P"], ["P"]]),
+    "preview-keys-fast": ("pv", [ALIAS], [["P"], ["j", "j", "j", "j"], ["k", "k"]], (140, 24)),
+    "ops-trash": ("ops", [ALIAS], [["j"] * 5, ["x"], ["y"], ["x"], ["n"], ["x"], ["Esc"], ["j"], ["x"], ["Enter"]]),
+    "ops-trash-last": ("ops", [ALIAS], [["G"], ["x"], ["y"], ["x"], ["y"]]),
+    "ops-trash-dir": ("ops", [ALIAS], [["x"], ["y"], ["x"], ["y"]]),
+    "ops-trash-keys": ("ops", [ALIAS], [["j"] * 6, ["C-x"], ["y"], ["Delete"], ["j"], ["x"], ["q"], ["x"], ["y"]]),
+    "ops-trash-filtered": ("ops", [ALIAS], [["/"], ["t"], ["o"], ["p"], ["Esc"], ["j"], ["x"], ["y"], ["x"], ["y"]]),
+    "ops-rm": ("ops", [ALIAS], [["j"] * 5, ["X"], ["y"], ["X"], ["n"]]),
+    "ops-rm-ask": ("ops", [ALIAS], [["j"] * 5, ["X"], ["Enter"], ["y"], ["Enter"], ["X"], ["Space"]]),
+    "ops-rm-dir": ("ops", [ALIAS], [["X"], ["y"], ["X"], ["y"]]),
+    "ops-rm-nofile": ("ops", [ALIAS], [["j"] * 5, ["X"], ["y"], ["X"], ["y"]]),
+    "ops-trash-rm": ("ops", [ALIAS, "$-NNN_TRASH"], [["j"] * 5, ["x"], ["y"], ["x"], ["n"]]),
+    "ops-trash-select": ("ops", [ALIAS], [["j"] * 5, ["Space"], ["j"], ["Space"], ["x"], ["y"]]),
+    "ops-trash-select-no": ("ops", [ALIAS], [["j"] * 5, ["Space"], ["j"], ["Space"], ["x"], ["n"], ["x"], ["y"]]),
+    "ops-trash-which": ("ops", ["-Hdi"], [["j"] * 5, ["Space"], ["j"], ["Space"], ["x"], ["c"], ["y"], ["x"], ["s"], ["y"]]),
+    "ops-trash-which-other": ("ops", ["-Hdi"], [["j"] * 5, ["Space"], ["x"], ["q"], ["x"], ["Esc"], ["x"]]),
+    "ops-rm-select": ("ops", [ALIAS], [["j"] * 5, ["Space"], ["j"], ["Space"], ["X"], ["y"]]),
+    "ops-rm-select-ask": ("ops", [ALIAS], [["j"] * 5, ["Space"], ["j"], ["Space"], ["X"], ["Enter"], ["y"], ["Enter"]]),
+    "ops-rm-many": ("many", [ALIAS], [["a"], ["X"], ["y"], ["y"]]),
+    "ops-trash-many": ("many", [ALIAS], [["a"], ["x"], ["y"]]),
+    "ops-copy": ("ops", [ALIAS], [["Enter"], ["Space"], ["Left"], ["p"], ["Enter"]]),
+    "ops-copy-two": ("ops", [ALIAS], [["Enter"], ["a"], ["Left"], ["p"], ["Enter"], ["n"]]),
+    "ops-copy-over": ("ops", [ALIAS], [["j"], ["Enter"], ["j"], ["Space"], ["Left"], ["j"], ["j"], ["Enter"], ["Left"], ["p"], ["y"]]),
+    "ops-copy-dir": ("ops", [ALIAS], [["Enter"], ["Space"], ["Left"], ["j"], ["j"], ["Enter"], ["Left"], ["p"], ["Enter"]]),
+    "ops-move": ("ops", [ALIAS], [["Enter"], ["Space"], ["Left"], ["v"], ["Enter"]]),
+    "ops-move-two": ("ops", [ALIAS], [["Enter"], ["a"], ["Left"], ["v"], ["Enter"]]),
+    "ops-move-over": ("ops", [ALIAS], [["Enter"], ["j"], ["Space"], ["Left"], ["j"], ["Enter"], ["Left"], ["v"], ["n"]]),
+    "ops-rename": ("ops", [ALIAS], [["j"] * 5, ["C-r"], list("new"), ["Enter"]]),
+    "ops-rename-edit": ("ops", [ALIAS], [["j"] * 5, ["C-r"], ["Left"], ["Left"], ["BS"], list("XY"), ["C-a"], ["Delete"], ["C-e"], ["Enter"]]),
+    "ops-rename-keys": ("ops", [ALIAS], [["j"] * 5, ["C-r"], ["C-w"], list("ab cd"), ["C-w"], ["C-u"], list("kept"), ["C-a"], ["C-k"], list("zz"), ["Enter"]]),
+    "ops-rename-cancel": ("ops", [ALIAS], [["j"] * 5, ["C-r"], ["Esc"], ["C-r"], ["C-l"], ["Enter"], ["C-r"], ["C-d"]]),
+    "ops-rename-same": ("ops", [ALIAS], [["j"] * 5, ["C-r"], ["Enter"], ["Esc"], ["C-r"], ["Enter"], list("dup"), ["Enter"]]),
+    "ops-rename-over": ("ops", [ALIAS], [["j"] * 5, ["C-r"], ["C-u"], list("top2"), ["Enter"], ["n"], ["C-r"], ["C-u"], list("top2"), ["Enter"], ["y"]]),
+    "ops-rename-in": ("ops", [ALIAS], [["j"] * 5, ["C-r"], ["C-u"], list("a/moved"), ["Enter"], ["C-r"], ["C-u"], list("../x"), ["Enter"]]),
+    "ops-rename-dir": ("ops", [ALIAS], [["C-r"], ["C-u"], list("renamed"), ["Enter"], ["C-r"], ["C-u"], list("zzz/q"), ["Enter"]]),
+    "ops-rename-special": ("ops", [ALIAS], [["j"] * 4, ["C-r"], ["C-e"], list("é中"), ["Enter"], ["C-r"], ["C-u"], list("a'b c"), ["Enter"]]),
+    "ops-rename-slash": ("ops", [ALIAS], [["j"] * 5, ["C-r"], ["C-e"], list("/"), ["Enter"], ["C-r"], ["C-u"], ["Enter"]]),
+    "ops-rename-narrow": ("ops", [ALIAS], [["j"] * 5, ["C-r"], list("abcdefghijklmnopqrstuvwxyz"), ["Left"], ["Left"], ["C-a"]], (30, 20)),
+    "ops-rename-filter": ("ops", [ALIAS], [["/"], ["t"], ["o"], ["p"], ["Esc"], ["j"], ["C-r"], ["C-u"], list("filtered"), ["Enter"]]),
+    "ops-rename-empty": ("ops", [ALIAS], [["j"] * 2, ["Enter"], ["C-r"], ["x"]]),
+    "ops-rename-locked": ("ops", [ALIAS], [["j"] * 3, ["Enter"], ["C-r"], ["C-u"], list("nope"), ["Enter"], ["C-r"], ["C-u"], list("../moved"), ["Enter"]]),
+}
+
+SHELL_LINE = ("quit", "quit-failing", "quit-cd", "quit-cd-file", "quit-quoted", "escape-twice", "escape-alt")
+OPENS = ("opener", "opener-odd", "filter-enter", "run-edit", "run-shell", "run-open")
+SELECTS = tuple(n for n in S if n.startswith("select") and n not in ("select-empty",))
+# the screen left after these is compared too: it has what the program printed
+PRINTS = ("select-quit-failing",)
+
+def fill(word, places):
+    for mark, value in places.items():
+        word = word.replace(mark, value)
+    return word
+
+def unlock(root):
+    """What a scenario made unreadable or unwritable can be removed again."""
+    for dirpath, dirs, files in os.walk(root):
+        os.chmod(dirpath, 0o700)
+        for name in dirs:
+            if not os.path.islink(os.path.join(dirpath, name)):
+                os.chmod(os.path.join(dirpath, name), 0o700)
+        if dirs or files:
+            os.chmod(dirpath, 0o700)
+    for dirpath, dirs, files in os.walk(root):
+        for name in dirs:
+            path = os.path.join(dirpath, name)
+            if not os.path.islink(path):
+                os.chmod(path, 0o700)
+
+def lay_out(terminals, name):
+    """The tree of a scenario: made anew for each program, so that what one does to it is not seen by the other."""
+    root = os.path.join(terminals.dir, "w")
+    if os.path.exists(root):
+        unlock(root)
+        shutil.rmtree(root)
+    tree = os.path.join(root, "home/tree")
+    os.makedirs(tree)
+    TREES[S[name][0]](tree)
+    settle_times(root)
+    return tree
+
+def sides_dir(terminals):
+    d = os.path.join(terminals.dir, "sides")
+    os.mkdir(d)
+    opener = os.path.join(d, "opener")
+    with open(opener, "w") as f:
+        f.write('#!/bin/sh\nprintf "%s\\n" "$@" >> "$OPENED"\n')
+    os.chmod(opener, 0o755)
+    # programs that say what they were given, for what is started from the list
+    fakes = {"fakeedit": 'printf "edit %s\\n" "$*" >> "$OPENED"\n',
+             "fakegui": 'sleep 0.3; printf "gui %s\\n" "$*" >> "$OPENED"\n',
+             "fakeshell": 'printf "shell nnn=%s PWD=%s d1=%s f1=%s lvl=%s hid=%s pref=%s args=%s\\n" "$nnn" "$PWD" "$d1" "$f1" "$NNNLVL" "$NNN_INCLUDE_HIDDEN" "$NNN_PREFER_SELECTION" "$#" >> "$OPENED"\n'}
+    for name, body in fakes.items():
+        path = os.path.join(d, name)
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n" + body)
+        os.chmod(path, 0o755)
+    return d
+
+def files_state(tree, data):
+    """What the tree holds and what the trash holds: names, modes, links and contents (not times)."""
+    lines = []
+    for top, label in ((tree, "tree"), (data, "trash")):
+        for dirpath, dirs, files in os.walk(top):
+            dirs.sort()
+            for n in sorted(dirs + files):
+                path = os.path.join(dirpath, n)
+                try:
+                    info = os.lstat(path)
+                except OSError:
+                    continue
+                if stat.S_ISLNK(info.st_mode):
+                    what = "-> " + os.readlink(path)
+                elif stat.S_ISDIR(info.st_mode):
+                    what = "dir"
+                elif stat.S_ISREG(info.st_mode):
+                    try:
+                        body = open(path, "rb").read()
+                    except OSError:
+                        body = b"?"
+                    if path.endswith(".trashinfo"):
+                        body = re.sub(rb"DeletionDate=[^\n]*", b"DeletionDate=#", body)
+                    what = "file " + hashlib.sha1(body).hexdigest()[:10] + (" " + body.decode("utf-8", "replace").replace("\n", "|") if path.endswith(".trashinfo") else "")
+                else:
+                    what = "other"
+                lines.append(f"{label}/{os.path.relpath(path, top)} {info.st_mode & 0o7777:o} {what}")
+    return "\n".join(lines)
+
+def mask(rows):
+    """The clock, the date and the free space change on their own."""
+    line = "".join(c if c else "\0" for c, _ in rows[0])
+    for pattern in (r"\b\d\d:\d\d\b", r"\b\d\d [A-Z][a-z]{2}\b", r"[0-9.]+[KMGTP]B(?= )"):
+        for found in re.finditer(pattern, line):
+            for x in range(*found.span()):
+                rows[0][x] = ("#", rows[0][x][1])
+    # a directory that was changed has the time of now
+    for row in rows[1:]:
+        text = "".join(c if c else "\0" for c, _ in row)
+        # and a tree made anew for each program has other inode numbers
+        for found in [*re.finditer(r"\b202[6-9]-\d\d-\d\d( \d\d:\d\d(:\d\d)?)?", text), *re.finditer(r"(?<= )\d+-\d{4,}(?= *$)", text),
+                      *re.finditer(r"(?<=Inode )\d+", text)]:
+            for x in range(*found.span()):
+                row[x] = ("#", row[x][1])
+    return rows
+
+def run(terminals, binary, name, d, tree, side):
+    _, args, steps, *size = S[name]
+    width, height = size[0] if size else (90, 24)
+    config = os.path.join(d, f"{side}.config")
+    os.makedirs(config)
+    places = {"TREE": tree, "OPENER": os.path.join(d, "opener"), "LASTD": os.path.join(d, f"{side}.lastd")}
+    data = os.path.join(d, f"{side}.data")
+    env = {"HOME": os.path.dirname(tree), "XDG_CONFIG_HOME": config, "XDG_DATA_HOME": data, "TZ": "UTC", "LC_ALL": "C.UTF-8",
+           "NNN_COLORS": "2136", "NNN_FCOLORS": "c1e2272e006033f7c6d6abc4", "NNN_TRASH": "2",
+           "OPENED": os.path.join(d, f"{side}.opened"), "PATH": os.path.dirname(os.path.join(d, "x")) + ":" + os.environ["PATH"],
+           "VISUAL": "fakeedit", "SHELL": "/bin/sh"}
+    unset = ["NNNLVL", "nnn", "EDITOR"] + [a[2:] for a in args if a.startswith("$-")]
+    for name_ in unset:
+        env.pop(name_, None)
+    env.update((k, fill(v, places)) for k, v in (a[1:].split("=", 1) for a in args if a.startswith("$") and not a.startswith("$-")))
+    words = [binary, *(fill(a, places) for a in args if not a.startswith("$"))]
+    command = " ".join(["env", *(f"-u {n}" for n in unset), *(shlex.quote(f"{k}={v}") for k, v in env.items()), *map(shlex.quote, words)])
+    code = os.path.join(d, f"{side}.code")
+    script = os.path.join(d, f"{side}.sh")
+    with open(script, "w") as f:
+        f.write(f"cd {shlex.quote(tree)}\n{command} 2> {shlex.quote(d)}/{side}.err\n"
+                f"echo $? > {shlex.quote(code)}.new; mv {shlex.quote(code)}.new {shlex.quote(code)}\nexec sleep 600\n")
+    terminals.start(side, width, height, script)
+
+    def snapshot():
+        screen = terminals.feet("capture", "-s", side, "--ansi")
+        cursor = terminals.feet("cursor", "-s", side).strip()
+        return screen, cursor, os.path.exists(code)
+
+    def settle():
+        start = changed = time.monotonic()
+        last = snapshot()
+        while True:
+            time.sleep(0.05)
+            now, seen = time.monotonic(), snapshot()
+            if seen != last:
+                last, changed = seen, now
+            drawn = seen[2] or re.sub(r"\x1b\[[0-9;]*m", "", seen[0]).strip()
+            if (drawn and now - changed > 0.35 and now - start > 0.4) or now - start > 6:
+                return seen
+
+    states = []
+    for step in [None, *steps]:
+        if step is not None:
+            if os.path.exists(code):
+                states.append(("ended before its keys", None, None, None))
+                break
+            for key in step:
+                if key.startswith("@") and len(key) > 1:
+                    width, height = (int(v) for v in key[1:].split("x"))
+                    terminals.feet("resize", "-s", side, f"{width}x{height}")
+                else:
+                    typed = key_bytes(key) if key in KEYS or re.fullmatch(r"[CM]-.", key) else key
+                    terminals.feet("send", "-s", side, "--", typed)
+                time.sleep(0.03)
+        screen, cursor, ended = settle()
+        selection = os.path.join(config, "nnn/.selection")
+        selected = open(selection, "rb").read() if os.path.exists(selection) else None
+        files = files_state(tree, data) if S[name][0] in ("ops", "many") else ""
+        if ended and name not in PRINTS:
+            # what is left on the screen after the program is not compared
+            states.append(("ended", None, selected, files))
+            continue
+        rows = mask(base.cells(screen, width, height))
+        states.append((rows, None if cursor.endswith("hidden") else cursor, selected, files))
+    if os.path.exists(code):
+        time.sleep(0.2)
+    read = lambda n: open(os.path.join(d, f"{side}.{n}"), "rb").read() if os.path.exists(os.path.join(d, f"{side}.{n}")) else None
+    lastd = read("lastd")
+    default = os.path.join(config, "nnn/.lastd")
+    if os.path.exists(default):
+        lastd = open(default, "rb").read()
+    result = (read("code"), lastd, read("opened"))
+    terminals.kill(side)
+    return states, result
+
+def explain(name, ours, theirs):
+    """The first difference between two runs, or None."""
+    steps = [None, *S[name][2]]
+    for i, (a, b) in enumerate(zip(ours[0], theirs[0])):
+        at = f"after step {i} {steps[i]!r}" if i else "at the start"
+        if a[2] != b[2]:
+            return f"{at}: selection file ours {a[2]!r}\n        theirs {b[2]!r}"
+        if a[3] != b[3]:
+            ours_, theirs_ = a[3].split("\n"), b[3].split("\n")
+            return f"{at}: files\n" + "\n".join([f"  only ours   {l}" for l in ours_ if l not in theirs_][:5] + [f"  only theirs {l}" for l in theirs_ if l not in ours_][:5])
+        if isinstance(a[0], str) or isinstance(b[0], str):
+            if a != b:
+                return f"{at}: ours {a[0] if isinstance(a[0], str) else 'still runs'}, theirs {b[0] if isinstance(b[0], str) else 'still runs'}"
+            continue
+        ta, tb = base.text(a[0]), base.text(b[0])
+        if ta != tb:
+            lines = [f"{at}: text"] + [f"  {n:2} ours   |{x}\n     theirs |{y}" for n, (x, y) in enumerate(zip(ta, tb)) if x != y]
+            return "\n".join(lines[:7])
+        if a[0] != b[0]:
+            found = [f"  row {y} col {x} {p[0]!r}: ours {p[1]} theirs {q[1]}" for y, (r, s) in enumerate(zip(a[0], b[0]))
+                     for x, (p, q) in enumerate(zip(r, s)) if p != q]
+            return "\n".join([f"{at}: style, {len(found)} cells"] + found[:6])
+        if a[1] != b[1]:
+            return f"{at}: cursor ours {a[1]} theirs {b[1]}"
+    if len(ours[0]) != len(theirs[0]):
+        return f"{len(ours[0])} states against {len(theirs[0])}"
+    # a scenario about the line for the shell or the opener proves nothing when none was written
+    for kind, value, scenarios in (("line for the shell", theirs[1][1], SHELL_LINE), ("opened file", theirs[1][2], OPENS)):
+        if name in scenarios and not value:
+            return f"result: the C side left no {kind}"
+    if name in SELECTS and not any(state[2] for state in theirs[0]):
+        return "result: the C side never wrote a selection"
+    if ours[1] != theirs[1]:
+        return f"result: ours code/lastd/opened {ours[1]!r}\n        theirs {theirs[1]!r}"
+    return None
+
+def play(name, programs):
+    terminals = base.Terminals()
+    try:
+        d = sides_dir(terminals)
+        out = []
+        for side, binary in programs:
+            tree = lay_out(terminals, name)
+            try:
+                out.append(run(terminals, binary, name, d, tree, side))
+            finally:
+                unlock(os.path.join(terminals.dir, "w"))
+        return out
+    finally:
+        terminals.close()
+
+def stuck(run):
+    """Whether a total in a corner never got complete: in C two names of one slot of its line cache, which depends on
+    the path of the directory, are counted over and over."""
+    return any(not isinstance(rows, str) and re.search(r"~[0-9.]+[kmb]? loc", base.text(rows)[0]) for rows, *_ in run[0])
+
+def compare(name):
+    # a new try has a new temporary directory, and so other slots
+    for _ in range(3):
+        theirs, ours = play(name, [("c", C), ("r", RS)])
+        if not stuck(theirs):
+            break
+    # a scenario of file operations in which the C side changed nothing proves little: say so
+    inert = S[name][0] == "ops" and all(state[3] == theirs[0][0][3] for state in theirs[0])
+    return name, explain(name, ours, theirs), inert
+
+def main():
+    if sys.argv[1:2] == ["--show"]:
+        binary, name = sys.argv[2], sys.argv[3]
+        [(states, result)] = play(name, [("s", {"rs": RS, "c": C}.get(binary, binary))])
+        before = None
+        for i, (rows, cursor, selected, files) in enumerate(states):
+            print(f"--- {name} state {i} {([None, *S[name][2]])[i] or ''}")
+            print(rows if isinstance(rows, str) else "\n".join(base.text(rows)))
+            if selected is not None:
+                print("selection file:", selected)
+            if files != before and S[name][0] == "ops":
+                print("files:\n  " + (files or "").replace("\n", "\n  "))
+            before = files
+        print("--- code, lastd, opened:", result)
+        return 0
+    for binary in (C, RS):
+        if not os.access(binary, os.X_OK):
+            print(f"uitest: no program at {binary}")
+            return 2
+    names = [n for n in S if not sys.argv[1:] or any(w in n for w in sys.argv[1:])]
+    failed = 0
+    with ThreadPoolExecutor(6) as pool:
+        for name, why, inert in pool.map(compare, names):
+            if inert:
+                print(f"note {name}: the C side changed no file", flush=True)
+            if why:
+                failed += 1
+                print(f"FAIL {name}\n{why}", flush=True)
+    print(f"uitest: {len(names) - failed}/{len(names)} scenarios the same as {C}")
+    return 1 if failed or not names else 0
+
+if __name__ == "__main__":
+    sys.exit(main())

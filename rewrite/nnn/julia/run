@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# run - hold the scroll of the nnn cursor (src/cursor.rs `go`) to the optimum of an integer program.
+#   julia/run   takes every `go` of the Rust test oracle_cursor (lean4/run proves the Lean model of it; here an independent
+#               solver, HiGHS through JuMP, both MIT, via devframework's Opt) and checks that the screen position it
+#               returns is a position that shows the cursor with no blank rows under the list, and the nearest one to where
+#               the margin rule wants the screen to start.
+# Needs julia, cargo and the devframework checkout (DEVFRAMEWORK, default ../../../../../../devframework). Exit 0 when the
+# Rust is never worse than the optimum.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+dev=${DEVFRAMEWORK:-$(cd ../../../../../../devframework 2>/dev/null && pwd || true)}
+[ -f "$dev/src/julia/Project.toml" ] || { echo "run: devframework not found (set DEVFRAMEWORK)" >&2; exit 2; }
+tmp=$(mktemp -d)
+(cd .. && NNN_ORACLE="$tmp/rust" cargo test --offline --release -q -p nnn oracle_cursor >/dev/null)
+julia --project="$dev/src/julia" --startup-file=no cursor.jl "$tmp/rust"
