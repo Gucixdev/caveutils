@@ -23,7 +23,11 @@ term is letters in order, `'x` a part of the name, `^x` its start, `x$` its end,
 `size>4k`, `age<7d` (`s m h d w`), `lines>300`, `type:dir` (`file`, `link`); the best fit first, the matched letters
 dim. `/` again, at the empty prompt, switches to a regular expression, `:` to a filter that cares about case; `>100k`,
 `<=300`, `cloc=42` alone ask for the lines of a file; `^L` brings back the filter before. It never goes into the only
-directory left, and may show nothing while a term is typed; `Enter` opens what is left. The selection: `Space` `+`, ranges with `m`, `a`, `A`, the size with `S`, the selection file (`NNN_SEL` or
+directory left, and may show nothing while a term is typed; `Enter` opens what is left. Find (`f`) lists everything below the directory by its path from there, asks the filter at once, and `Enter`
+lands in the directory of the file with the cursor on it; `P` shows the file beside the list. `f` again, `Left` or `^L`
+go back to the plain list; it stops at 100000 entries.
+
+The selection: `Space` `+`, ranges with `m`, `a`, `A`, the size with `S`, the selection file (`NNN_SEL` or
 `.selection`), and `Q` printing it.
 
 The everyday file operations, on the hovered file or on the selection: `x` `^X` trash, `X` remove, `p` `^P` copy,
@@ -47,7 +51,7 @@ kept until the file changes. While keys wait to be read, `[...]` is drawn instea
 
 `nnn/uitest` shows the same screens, selection files, exit codes, shell lines, opened files, what the started programs
 were given and, for the scenarios of file operations and commands, the same files and trash left behind, as the C
-version in its 174 scenarios. The 31 where this version differs on purpose (the fzf filter, the keys of the contexts)
+version in its 174 scenarios. The 36 where this version differs on purpose (the fzf filter, the keys of the contexts)
 are compared with the screens kept in `uitest.golden/`, written by `nnn/uitest --golden`.
 
 ## Benchmark

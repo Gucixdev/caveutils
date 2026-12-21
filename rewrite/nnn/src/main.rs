@@ -69,7 +69,7 @@ This is a port in progress: the list, moving around, the filter, the selection a
 NNN_CAPTION, NNN_SEL and NNN_TRASH are read as by the C version. NNN_OPTS holds option letters (Hdiu), the command line comes after it.";
 
 /// Keys of the C version that do nothing here yet.
-const NOT_YET: &str = "?*:;=>0'9BEJTbcfprstuz";
+const NOT_YET: &str = "?*:;=>0'9BEJTbcprstuz";
 const NOT_YET_CTRL: &str = "fnqtwj";
 
 /// What a context that is not on the screen keeps: where it is and what it shows.
@@ -80,6 +80,7 @@ struct Slot {
     hover: Vec<u8>,
     shown: Shown,
     filter: Filter,
+    deep: bool,
 }
 
 pub struct App {
@@ -92,6 +93,8 @@ pub struct App {
     entries: Vec<Entry>,
     listed: usize,
     filter: Filter,
+    /// The find mode (`f`): everything below the directory is listed, by its path from there.
+    deep: bool,
     /// The prompt of the filter, while it is being typed.
     typing: Option<Prompt>,
     /// Escape was the last key: another one quits.
@@ -177,7 +180,17 @@ impl App {
                 break;
             }
         }
-        self.entries = match entry::read(&self.directory, self.shown) {
+        let read = if self.deep {
+            entry::read_deep(&self.directory, self.shown).map(|(entries, cut)| {
+                if cut {
+                    self.message = Some(format!("find: only the first {} are listed", entry::DEEP_LIMIT));
+                }
+                entries
+            })
+        } else {
+            entry::read(&self.directory, self.shown)
+        };
+        self.entries = match read {
             Ok(entries) => entries,
             Err(error) => {
                 self.report(&error);
@@ -198,6 +211,7 @@ impl App {
         }
         self.last_directory = Some(std::mem::replace(&mut self.directory, to));
         self.counter.left_directory();
+        self.deep = false;
         self.filter.clear();
         self.load(hover, rows);
     }
@@ -226,6 +240,7 @@ impl App {
             hover: self.hovered().map(|e| e.name_bytes().to_vec()).unwrap_or_default(),
             shown: self.shown,
             filter: self.filter.clone(),
+            deep: self.deep,
         }
     }
 
@@ -236,6 +251,7 @@ impl App {
         self.last_directory = slot.last_directory;
         self.shown = slot.shown;
         self.filter = slot.filter;
+        self.deep = slot.deep;
         self.counter.left_directory();
         self.reread(&slot.hover);
     }
@@ -286,17 +302,47 @@ impl App {
     }
 
     fn back(&mut self, rows: isize) {
+        if self.deep {
+            self.leave_find(rows);
+            return;
+        }
         let Some(above) = self.directory.parent().map(Path::to_path_buf) else { return };
         let left = self.directory.file_name().map(|n| n.as_bytes().to_vec()).unwrap_or_default();
         self.change_directory(above, &left, rows);
     }
 
-    /// Into a directory; a file goes to the opener.
+    /// The find mode (`f`) is on or off; on, the filter is asked for at once.
+    fn find(&mut self, rows: isize) {
+        if self.deep {
+            self.leave_find(rows);
+            return;
+        }
+        self.deep = true;
+        self.filter.clear();
+        self.reload(rows);
+        self.open_prompt(Filter::default());
+    }
+
+    /// The plain list again, the cursor where it was if the name is in this directory.
+    fn leave_find(&mut self, rows: isize) {
+        self.deep = false;
+        self.filter.clear();
+        self.reload(rows);
+    }
+
+    /// Into a directory; a file goes to the opener. In the find mode both go to where they are.
     fn open(&mut self, rows: isize) {
         let Some(entry) = self.hovered() else { return };
         let path = self.path_of(entry);
         if entry.enterable {
             self.change_directory(path, b"", rows);
+            return;
+        }
+        if self.deep {
+            if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+                let name = name.as_bytes().to_vec();
+                self.change_directory(parent.to_path_buf(), &name, rows);
+            }
             return;
         }
         match fs::metadata(&path) {
@@ -637,8 +683,10 @@ impl App {
                 let rows = self.listed_rows(screen);
                 self.cursor.go(self.cursor.at as isize, n, rows, true);
             }
+            Char('f') => self.find(rows),
             Ctrl('l') => {
                 self.described = None;
+                self.deep = false;
                 self.filter.clear();
                 self.reload(rows);
             }
@@ -825,7 +873,7 @@ fn kept_places(saved: session::Saved) -> Option<(usize, Vec<(usize, Slot)>)> {
         .contexts
         .into_iter()
         .filter(|p| p.directory.is_dir())
-        .map(|p| (p.which, Slot { directory: p.directory, last_directory: None, hover: p.hover, shown: Shown { hidden: p.hidden, links: p.links }, filter: Filter::default() }))
+        .map(|p| (p.which, Slot { directory: p.directory, last_directory: None, hover: p.hover, shown: Shown { hidden: p.hidden, links: p.links }, filter: Filter::default(), deep: false }))
         .collect();
     slots.iter().any(|(which, _)| *which == active).then_some((active, slots))
 }
@@ -889,6 +937,7 @@ fn run() -> Result<ExitCode, String> {
         entries: Vec::new(),
         listed: 0,
         filter: Filter::default(),
+        deep: false,
         typing: None,
         escaped: false,
         selection: Selection::new(selection),

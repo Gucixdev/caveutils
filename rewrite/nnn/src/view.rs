@@ -51,6 +51,7 @@ const HINTS: &[(&str, &str)] = &[
     ("B", "save bookmark"),
     ("s", "sessions"),
     ("1-8", "context"),
+    ("f", "find below"),
 ];
 
 /// The colours of the contexts (`NNN_COLORS`) and of the kinds of entries (`NNN_FCOLORS`).
@@ -332,7 +333,10 @@ fn draw_list(grid: &mut Grid, app: &mut App) {
         column = grid.put(0, column, " ", Style::default());
     }
     let path = short_path(&app.directory, app.home.as_deref(), columns);
-    let path_end = grid.put(0, column, &path, app.colours.of_context(app.contexts.active).underline());
+    let mut path_end = grid.put(0, column, &path, app.colours.of_context(app.contexts.active).underline());
+    if app.deep {
+        path_end = grid.put(0, path_end, " find", Style::default().bold());
+    }
 
     if app.cursor.first > 0 {
         grid.put(top, 0, "^", Style::default());

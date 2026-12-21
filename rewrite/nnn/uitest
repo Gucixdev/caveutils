@@ -252,6 +252,11 @@ S = {
     "context-quit-ctrl": ("plain", [ALIAS], [["2"], ["3"], ["C-q"]]),
     "filter-fzf-or": ("plain", [ALIAS], [["/"], ["/"], ["/"], ["/"], ["s"], ["r"], ["c"], ["Space"], ["|"], ["Space"], ["d"], ["o"], ["c"]]),
     "filter-fzf-type": ("plain", [ALIAS], [["/"], ["/"], ["/"], ["/"], *[[c] for c in "type:d"], ["Space"], ["!"], ["s"]]),
+    "find-list": ("plain", [ALIAS], [["f"], ["Esc"], ["f"], ["f"]]),
+    "find-type": ("plain", [ALIAS], [["f"], *[[c] for c in "rs"], ["Enter"], ["j"]]),
+    "find-go": ("plain", [ALIAS], [["f"], *[[c] for c in "main"], ["Enter"], ["Enter"], ["j"]]),
+    "find-left": ("plain", [ALIAS], [["f"], *[[c] for c in "src"], ["Enter"], ["Left"], ["f"], ["C-l"]]),
+    "find-preview": ("plain", [ALIAS], [["P"], ["f"], *[[c] for c in "main"]]),
     "filter-bare": ("plain", [], [["/"], ["a"], [":"], ["Esc"], ["/"], ["C-l"], ["/"], [":"], ["a"], ["Esc"], ["Space"], ["a"]]),
     "filter-bare-hidden": ("plain", ["-H"], [["/"], ["/"], ["a"], ["BS"], ["/"], ["a"], ["Esc"]]),
     "filter-resize": ("plain", [ALIAS], [["/"], ["a"], ["@70x20"], ["l"], ["BS"], ["@90x10"], ["Esc"], ["@90x24"], ["/"], ["@40x24"]]),
@@ -386,7 +391,7 @@ S = {
 SHELL_LINE = ("quit", "quit-failing", "quit-cd", "quit-cd-file", "quit-quoted", "escape-twice", "escape-alt")
 # Scenarios of what the Rust nnn does its own way (the fzf filter, the keys of the contexts): not the C screens but
 # the ones kept in uitest.golden/ are the measure. `--golden NAME` writes them anew after a change that is wanted.
-OWN = ("filter-fzf-or", "filter-fzf-type", "context-close", "context-quit", "context-quit-ctrl",
+OWN = ("find-list", "find-type", "find-go", "find-left", "find-preview", "filter-fzf-or", "filter-fzf-type", "context-close", "context-quit", "context-quit-ctrl",
        "filter-bare", "filter-bare-hidden", "filter-resize", "filter-at-once", "filter-type", "filter-empty", "filter-move",
        "filter-escape", "filter-none", "filter-into", "filter-exact", "filter-go", "filter-hidden", "filter-fuzzy",
        "filter-regex", "filter-modes", "filter-lines", "filter-fuzzy-many", "filter-odd", "filter-info", "filter-long",
