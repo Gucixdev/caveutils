@@ -96,7 +96,8 @@ version that does nothing here says so; the hint bar already lists all of them.
   this one is, and the header draws them as the C version does. `q` leaves the whole nnn however many are open (in the
   C version it closes only the current one and drops into another); `w` closes the current one and goes back to the
   context left last (else the next open one), `R` brings the one closed last back to its place. The C version has no `Shift-Tab`, and its `w` and `R` are copy under another name and
-  batch rename. Contexts are not saved in sessions.
+  batch rename. With `-S` (or the letter `S` in `NNN_OPTS`) the open contexts, where each is and the one on the screen are kept in
+  `~/.config/nnn/session` (`src/session.rs`) and come back at the next start, unless a path is given.
 - A name that is not UTF-8 is shown with a replacement character; the C version shows an empty name.
 - `^Q` quits; in the C version the terminal takes it for flow control.
 - `^]` (a shell in the C version) is not read; `!` does that. The command prompt keeps no history.

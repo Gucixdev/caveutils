@@ -14,6 +14,7 @@ mod preview;
 mod query;
 mod run;
 mod selection;
+mod session;
 mod sys;
 #[allow(dead_code)]
 #[path = "../../fzf/src/term.rs"]
@@ -61,6 +62,7 @@ const USAGE: &str = "usage: nnn [-HdiRuV] [path]
   -d  detail columns
   -i  what the hovered file is, as `file` says it
   -R  do not go around at the ends of the list
+  -S  keep the contexts for the next run (not read when a path is given)
   -u  a file operation asks about the selection only when nothing is picked in this run
   -V  version
 This is a port in progress: the list, moving around, the filter, the selection and trash, remove, copy, move and rename (x X p v ^R). NNN_OPENER, NNN_TMPFILE, NNN_COLORS, NNN_FCOLORS, NNN_BAR and
@@ -768,11 +770,12 @@ struct Options {
     file_info: bool,
     around: bool,
     prefer_selection: bool,
+    session: bool,
     path: Option<PathBuf>,
 }
 
 fn options(arguments: impl Iterator<Item = OsString>) -> Result<Option<Options>, String> {
-    let mut options = Options { shown: Shown { hidden: false, links: true }, file_info: false, around: true, prefer_selection: false, path: None };
+    let mut options = Options { shown: Shown { hidden: false, links: true }, file_info: false, around: true, prefer_selection: false, session: false, path: None };
     let mut only_paths = false;
     for argument in arguments {
         let bytes = argument.as_bytes();
@@ -785,6 +788,7 @@ fn options(arguments: impl Iterator<Item = OsString>) -> Result<Option<Options>,
                     b'i' => options.file_info = true,
                     b'R' => options.around = false,
                     b'u' => options.prefer_selection = true,
+                    b'S' => options.session = true,
                     // the details are on anyway
                     b'd' => {}
                     b'h' => {
@@ -814,6 +818,31 @@ fn env_options(value: &OsStr) -> Option<OsString> {
     (!letters.is_empty()).then(|| OsString::from_vec([b"-", letters.as_slice()].concat()))
 }
 
+/// The contexts of a session whose directories are still there; None when the one that was on the screen is not.
+fn kept_places(saved: session::Saved) -> Option<(usize, Vec<(usize, Slot)>)> {
+    let active = saved.active;
+    let slots: Vec<_> = saved
+        .contexts
+        .into_iter()
+        .filter(|p| p.directory.is_dir())
+        .map(|p| (p.which, Slot { directory: p.directory, last_directory: None, hover: p.hover, shown: Shown { hidden: p.hidden, links: p.links }, filter: Filter::default() }))
+        .collect();
+    slots.iter().any(|(which, _)| *which == active).then_some((active, slots))
+}
+
+/// Writes the contexts for the next run; a session that cannot be written is not worth failing the quit for.
+fn save_session(file: &Path, app: &App) {
+    let place = |which: usize, slot: &Slot| session::Place { which, hidden: slot.shown.hidden, links: slot.shown.links, directory: slot.directory.clone(), hover: slot.hover.clone() };
+    let mut contexts: Vec<_> = app.contexts.others().map(|(which, slot)| place(which, slot)).collect();
+    contexts.push(place(app.contexts.active, &app.slot()));
+    let bytes = session::encode(&session::Saved { active: app.contexts.active, contexts });
+    let Some(folder) = file.parent() else { return };
+    let new = file.with_extension("new");
+    if std::fs::create_dir_all(folder).and_then(|()| std::fs::write(&new, bytes)).and_then(|()| std::fs::rename(&new, file)).is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+}
+
 fn run() -> Result<ExitCode, String> {
     let from_env = std::env::var_os("NNN_OPTS").and_then(|v| env_options(&v));
     let Some(options) = options(from_env.into_iter().chain(std::env::args_os().skip(1)))? else { return Ok(ExitCode::SUCCESS) };
@@ -834,6 +863,17 @@ fn run() -> Result<ExitCode, String> {
     let first_directory = if hover.is_empty() { directory.clone() } else { here };
 
     let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
+    // the contexts of the last run come back, unless a place was asked for
+    let session_file = options.session.then(|| configuration(home.as_deref())).flatten().map(|c| c.join("session"));
+    let restored = session_file.as_ref().filter(|_| options.path.is_none()).and_then(|f| std::fs::read(f).ok()).and_then(|b| session::decode(&b)).and_then(kept_places);
+    let (directory, hover, shown, contexts) = match restored {
+        Some((active, mut slots)) => {
+            let at = slots.iter().position(|(which, _)| *which == active).unwrap_or(0);
+            let (_, here) = slots.swap_remove(at);
+            (here.directory, here.hover, here.shown, Contexts::restored(active, slots))
+        }
+        None => (directory, hover, shown, Contexts::new()),
+    };
     let selection = match std::env::var_os("NNN_SEL").filter(|s| !s.is_empty()) {
         Some(file) => absolute(Path::new(&file)).ok(),
         None => configuration(home.as_deref()).map(|c| c.join(".selection")),
@@ -841,7 +881,7 @@ fn run() -> Result<ExitCode, String> {
 
     let (mut tty, waker) = term::Tty::open().map_err(|e| format!("cannot open the terminal: {}", sys::error_text(&e)))?;
     let mut app = App {
-        contexts: Contexts::new(),
+        contexts,
         first_directory,
         directory,
         last_directory: None,
@@ -933,6 +973,9 @@ fn run() -> Result<ExitCode, String> {
         }
     };
     tty.restore();
+    if let Some(file) = &session_file {
+        save_session(file, &app);
+    }
     if matches!(quit, Some(Quit::Picked)) {
         // the selection is the answer: it goes to the output, and its file stays
         let mut out = io::stdout();

@@ -23,6 +23,23 @@ impl<T> Contexts<T> {
         which == self.active || self.slots[which].is_some()
     }
 
+    /// The open contexts that are not on the screen, with their numbers.
+    pub fn others(&self) -> impl Iterator<Item = (usize, &T)> {
+        self.slots.iter().enumerate().filter_map(|(i, s)| s.as_ref().map(|s| (i, s)))
+    }
+
+    /// Starts with `active` on the screen and the contexts of `others` open, as a session was left.
+    pub fn restored(active: usize, others: impl IntoIterator<Item = (usize, T)>) -> Self {
+        let mut c = Contexts::new();
+        c.active = active;
+        for (which, kept) in others {
+            if which != active {
+                c.slots[which] = Some(kept);
+            }
+        }
+        c
+    }
+
     /// The open context after (or before) the one on the screen; the same one when no other is open.
     pub fn neighbour(&self, forward: bool) -> usize {
         let step = if forward { 1 } else { CONTEXTS - 1 };
@@ -87,6 +104,14 @@ impl<T> Contexts<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_comes_back_as_it_was_left() {
+        let mut c = Contexts::restored(2, [(0, "a"), (2, "ignored"), (5, "b")]);
+        assert_eq!((c.active, c.others().collect::<Vec<_>>()), (2, vec![(0, &"a"), (5, &"b")]));
+        assert_eq!(c.switch(5, "here"), Some("b"));
+        assert_eq!(c.others().map(|(i, _)| i).collect::<Vec<_>>(), [0, 2]);
+    }
 
     #[test]
     fn a_new_context_starts_where_the_old_one_is() {
