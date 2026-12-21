@@ -1,0 +1,65 @@
+{
+ "states": [
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                #####  ######  ####### free  36 loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 drwxr-xr-x              60B  a_rather_long_directory_name/\n 2023-11-14 22:13:20 lrwxr-xr-x                @  chain/\n 2023-11-14 22:13:20 d---------              40B  closed/\n 2023-11-14 22:13:20 lrwxr-xr-x                @  dirlink/\n 2023-11-14 22:13:20 drwxr-xr-x              40B  it's a dir/\n 2023-11-14 22:13:20 drwxr-xr-x              40B  nothing/\n 2023-11-14 22:13:20 drwxr-xr-x              60B  onlyhidden/\n 2023-11-14 22:13:20 drwxrwsr-x              40B  shared/\n 2023-11-14 22:13:20 drwxrwxrwt              40B  sticky/\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  .dotonly.conf\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  UPPER.TXT\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  a.b.c.tar.gz\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  esc?[31m\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  écombining\n 2023-11-14 22:13:20 lrw-r--r--                @  filelink@\n 2023-11-14 22:13:20 -rw-r--r--              3GB  g1\n 2023-11-14 22:13:20 -rw-r--r--      5       30B  hard\nv directory\n1/45 H Name A-Z 2023-11-14 22:13 drwxr-xr-x 60B\n j/k move   Left back   Right/Enter open   ? help   q quit (+cd)   / filter   h hidden\n l symlinks   d detail   P preview   Space select   a toggle all   m multi   p copy",
+   "None",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                #####  ######  ####### free  36 loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 drwxr-xr-x              60B  a_rather_long_directory_name/\n 2023-11-14 22:13:20 lrwxr-xr-x                @  chain/\n 2023-11-14 22:13:20 d---------              40B  closed/\n 2023-11-14 22:13:20 lrwxr-xr-x                @  dirlink/\n 2023-11-14 22:13:20 drwxr-xr-x              40B  it's a dir/\n 2023-11-14 22:13:20 drwxr-xr-x              40B  nothing/\n 2023-11-14 22:13:20 drwxr-xr-x              60B  onlyhidden/\n 2023-11-14 22:13:20 drwxrwsr-x              40B  shared/\n 2023-11-14 22:13:20 drwxrwxrwt              40B  sticky/\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  .dotonly.conf\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  UPPER.TXT\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  a.b.c.tar.gz\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  esc?[31m\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  écombining\n 2023-11-14 22:13:20 lrw-r--r--                @  filelink@\n 2023-11-14 22:13:20 -rw-r--r--              3GB  g1\n 2023-11-14 22:13:20 -rw-r--r--      5       30B  hard\nv directory                                                                             H\n/\n j/k move   Left back   Right/Enter open   ? help   q quit (+cd)   / filter   h hidden\n l symlinks   d detail   P preview   Space select   a toggle all   m multi   p copy",
+   "1 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  0 loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 -rw-r--r--      0        0B  中中中中中中中中中中中中中中中中中中中中\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  中文名字.txt\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n  empty                                                                                 H\n/中\n\n",
+   "3 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                #####  ######  ####### free  36 loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 drwxr-xr-x              60B  a_rather_long_directory_name/\n 2023-11-14 22:13:20 lrwxr-xr-x                @  chain/\n 2023-11-14 22:13:20 d---------              40B  closed/\n 2023-11-14 22:13:20 lrwxr-xr-x                @  dirlink/\n 2023-11-14 22:13:20 drwxr-xr-x              40B  it's a dir/\n 2023-11-14 22:13:20 drwxr-xr-x              40B  nothing/\n 2023-11-14 22:13:20 drwxr-xr-x              60B  onlyhidden/\n 2023-11-14 22:13:20 drwxrwsr-x              40B  shared/\n 2023-11-14 22:13:20 drwxrwxrwt              40B  sticky/\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  .dotonly.conf\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  UPPER.TXT\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  a.b.c.tar.gz\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  esc?[31m\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  écombining\n 2023-11-14 22:13:20 lrw-r--r--                @  filelink@\n 2023-11-14 22:13:20 -rw-r--r--              3GB  g1\n 2023-11-14 22:13:20 -rw-r--r--      5       30B  hard\nv directory                                                                             H\n/\n\n",
+   "1 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                #####  ######  ####### free  26 loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 drwxr-xr-x              40B  it's a dir/\n 2023-11-14 22:13:20 lrwxr-xr-x                @  dirlink/\n 2023-11-14 22:13:20 drwxrwxrwt              40B  sticky/\n 2023-11-14 22:13:20 lrwxr-xr-x                @  chain/\n 2023-11-14 22:13:20 drwxr-xr-x              40B  nothing/\n 2023-11-14 22:13:20 drwxr-xr-x              60B  onlyhidden/\n 2023-11-14 22:13:20 drwxr-xr-x              60B  a_rather_long_directory_name/\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  it's\n 2023-11-14 22:13:20 lrw-r--r--                @  filelink@\n 2023-11-14 22:13:20 prw-r--r--                |  pipe|\n 2023-11-14 22:13:20 lrw-r--r--                @  pipelink@\n 2023-11-14 22:13:20 -rw-r--r--      3       18B  with space\n 2023-11-14 22:13:20 -rw-r--r-T      4       20B  stickyfile\n 2023-11-14 22:13:20 -rwxr-sr-x      4       20B  setgid*\n 2023-11-14 22:13:20 -rw-r-Sr--      4       20B  setgid_noexec\n 2023-11-14 22:13:20 -rwsr-xr-x      4       20B  setuid*\n 2023-11-14 22:13:20 -rwSr--r--      4       20B  setuid_noexec\nv directory                                                                             H\n/i\n\n",
+   "2 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  6 loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 drwxr-xr-x              40B  it's a dir/\n 2023-11-14 22:13:20 drwxr-xr-x              60B  a_rather_long_directory_name/\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  it's\n 2023-11-14 22:13:20 -rw-r--r--      3       18B  with space\n 2023-11-14 22:13:20 -rw-r--r--      3        9B  unterminated\n\n\n\n\n\n\n\n\n\n\n\n\n  directory                                                                             H\n/it\n\n",
+   "3 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  0 loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 drwxr-xr-x              40B  it's a dir/\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  it's\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n  directory                                                                             H\n/it'\n\n",
+   "4 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  0 loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 drwxr-xr-x              40B  it's a dir/\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  it's\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n  directory\n1/2 H Name A-Z 2023-11-14 22:13 drwxr-xr-x 40B\n j/k move   Left back   Right/Enter open   ? help   q quit (+cd)   / filter   h hidden\n l symlinks   d detail   P preview   Space select   a toggle all   m multi   p copy",
+   "None",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  0 loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 drwxr-xr-x              40B  it's a dir/\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  it's\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n  directory                                                                             H\n/\n j/k move   Left back   Right/Enter open   ? help   q quit (+cd)   / filter   h hidden\n l symlinks   d detail   P preview   Space select   a toggle all   m multi   p copy",
+   "1 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  0 loc\n modified            mode         cloc      size  name\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n                                                                        H  fzf [/], ic [:]\n/e\n\n",
+   "2 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  0 loc\n modified            mode         cloc      size  name\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n                                                                        H  fzf [/], ic [:]\n/es\n\n",
+   "3 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  0 loc\n modified            mode         cloc      size  name\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n                                                                        H  fzf [/], ic [:]\n/esc\n\n",
+   "4 21 shown",
+   "None"
+  ]
+ ],
+ "result": "(None, None, None)"
+}

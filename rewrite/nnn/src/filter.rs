@@ -12,12 +12,10 @@ const LONGEST: usize = 46;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum Mode {
-    #[default]
-    Text,
-    Fuzzy,
-    Regex,
     /// As fzf asks: see `query`.
+    #[default]
     Fzf,
+    Regex,
 }
 
 #[derive(Clone, Default)]
@@ -37,20 +35,16 @@ impl Filter {
     /// The mode and the case, as said beside the prompt.
     pub fn described(&self) -> String {
         let mode = match self.mode {
-            Mode::Text => "str",
-            Mode::Fuzzy => "fzy",
-            Mode::Regex => "reg",
             Mode::Fzf => "fzf",
+            Mode::Regex => "reg",
         };
         format!("  {mode} [/], {} [:]", if self.exact_case { "noic" } else { "ic" })
     }
 
     pub fn next_mode(&mut self) {
         self.mode = match self.mode {
-            Mode::Text => Mode::Fuzzy,
-            Mode::Fuzzy => Mode::Regex,
+            Mode::Fzf => Mode::Regex,
             Mode::Regex => Mode::Fzf,
-            Mode::Fzf => Mode::Text,
         };
     }
 
@@ -177,47 +171,6 @@ pub(crate) fn score(wanted: &[char], name: &[char]) -> u64 {
     (((span - wanted.len()) * 1000 + first * 100 + (span - joined) * 10) as u64).saturating_sub(words as u64 * 5)
 }
 
-/// Where the text is in the name.
-fn position(name: &CStr, text: &CStr, exact_case: bool) -> Option<usize> {
-    if !exact_case {
-        return sys::find_any_case(name, text);
-    }
-    let (name, text) = (name.to_bytes(), text.to_bytes());
-    if text.is_empty() {
-        return Some(0);
-    }
-    name.windows(text.len()).position(|w| w == text)
-}
-
-/// A filter on names, ready to be asked about each.
-enum Names {
-    Part(CString, bool),
-    Letters(Vec<char>, bool),
-    Pattern(sys::Pattern),
-}
-
-impl Names {
-    /// None for a pattern that is not one yet.
-    fn new(filter: &Filter) -> Option<Names> {
-        let text = || CString::new(filter.text.as_str()).ok();
-        Some(match filter.mode {
-            Mode::Text => Names::Part(text()?, filter.exact_case),
-            Mode::Fuzzy => Names::Letters(letters(&filter.text, filter.exact_case), filter.exact_case),
-            Mode::Regex => Names::Pattern(sys::Pattern::new(&text()?, filter.exact_case)?),
-            // asked by `query`, before this is reached
-            Mode::Fzf => return None,
-        })
-    }
-
-    fn keeps(&self, name: &CStr) -> bool {
-        match self {
-            Names::Part(text, exact) => position(name, text, *exact).is_some(),
-            Names::Letters(wanted, exact) => places(wanted, &letters(&name.to_string_lossy(), *exact)).len() == wanted.len(),
-            Names::Pattern(pattern) => pattern.matches(name),
-        }
-    }
-}
-
 /// Moves what `keeps` says yes to to the front; returns how many.
 fn gather(entries: &mut [Entry], mut keeps: impl FnMut(&Entry) -> bool) -> usize {
     let (mut kept, mut end) = (0, entries.len());
@@ -235,24 +188,19 @@ fn gather(entries: &mut [Entry], mut keeps: impl FnMut(&Entry) -> bool) -> usize
 /// Moves what the filter keeps to the front of `entries` and orders it; returns how many. None when the filter cannot be
 /// used yet: a pattern that does not compile, or a count of lines that nothing passes.
 pub fn apply(filter: &Filter, entries: &mut [Entry], mut lines: impl FnMut(&Entry) -> Option<u64>) -> Option<usize> {
-    if filter.mode == Mode::Fzf {
+    let Some(count) = on_lines(&filter.text) else {
+        if filter.mode == Mode::Regex {
+            let pattern = sys::Pattern::new(&CString::new(filter.text.as_str()).ok()?, filter.exact_case)?;
+            let kept = gather(entries, |e| pattern.matches(&e.name));
+            entry::sort(&mut entries[..kept]);
+            return Some(kept);
+        }
         let query = Query::new(&filter.text, filter.exact_case, sys::now());
         let kept = gather(entries, |e| query.keeps(e, &mut lines));
         entry::sort(&mut entries[..kept]);
         if query.ranks() {
             // stable: equals stay in the order of their names
             entries[..kept].sort_by_cached_key(|e| (!e.enterable, query.score(e)));
-        }
-        return Some(kept);
-    }
-    let Some(count) = on_lines(&filter.text) else {
-        let names = Names::new(filter)?;
-        let kept = gather(entries, |e| names.keeps(&e.name));
-        entry::sort(&mut entries[..kept]);
-        if filter.mode == Mode::Fuzzy && !filter.text.is_empty() {
-            let wanted = letters(&filter.text, filter.exact_case);
-            // stable: equals stay in the order of their names
-            entries[..kept].sort_by_cached_key(|e| (!e.enterable, score(&wanted, &letters(&e.name.to_string_lossy(), filter.exact_case))));
         }
         return Some(kept);
     };
@@ -274,25 +222,10 @@ pub fn apply(filter: &Filter, entries: &mut [Entry], mut lines: impl FnMut(&Entr
 /// Which characters of a name the filter matched: they are shown dim. None for a regular expression.
 pub fn matched(filter: &Filter, name: &CStr) -> Vec<bool> {
     let (Ok(shown), false) = (name.to_str(), filter.text.is_empty()) else { return Vec::new() };
-    let mut marks = vec![false; shown.chars().count()];
     match filter.mode {
-        Mode::Regex => return Vec::new(),
-        Mode::Fzf => return Query::new(&filter.text, filter.exact_case, 0).marks(shown),
-        Mode::Fuzzy => {
-            for at in places(&letters(&filter.text, filter.exact_case), &letters(shown, filter.exact_case)) {
-                marks[at] = true;
-            }
-        }
-        Mode::Text => {
-            let found = CString::new(filter.text.as_str()).ok().and_then(|text| position(name, &text, filter.exact_case));
-            if let Some(before) = found.and_then(|at| shown.get(..at)) {
-                for mark in marks.iter_mut().skip(before.chars().count()).take(filter.text.chars().count()) {
-                    *mark = true;
-                }
-            }
-        }
+        Mode::Regex => Vec::new(),
+        Mode::Fzf => Query::new(&filter.text, filter.exact_case, 0).marks(shown),
     }
-    marks
 }
 
 #[cfg(test)]
@@ -327,15 +260,15 @@ mod tests {
     #[test]
     fn parts_letters_and_patterns() {
         let names = ["a_big_dog", "Bad", "abd", "x"];
-        assert_eq!(kept(&filter(Mode::Text, "BD"), &names).expect("kept"), ["abd"]);
-        assert_eq!(kept(&Filter { exact_case: true, ..filter(Mode::Text, "Ba") }, &names).expect("kept"), ["Bad"]);
+        assert_eq!(kept(&filter(Mode::Fzf, "'BD"), &names).expect("kept"), ["abd"]);
+        assert_eq!(kept(&Filter { exact_case: true, ..filter(Mode::Fzf, "'Ba") }, &names).expect("kept"), ["Bad"]);
         // letters close together before letters far apart
-        assert_eq!(kept(&filter(Mode::Fuzzy, "ad"), &names).expect("kept"), ["Bad", "abd", "a_big_dog"]);
-        assert_eq!(kept(&filter(Mode::Fuzzy, "a-b"), &names).expect("kept"), ["a_big_dog"]);
+        assert_eq!(kept(&filter(Mode::Fzf, "ad"), &names).expect("kept"), ["Bad", "abd", "a_big_dog"]);
+        assert_eq!(kept(&filter(Mode::Fzf, "a-b"), &names).expect("kept"), ["a_big_dog"]);
         assert_eq!(kept(&filter(Mode::Regex, "^[ab].d$"), &names).expect("kept"), ["Bad", "abd"]);
         assert_eq!(kept(&filter(Mode::Regex, "["), &names), None);
-        assert_eq!(kept(&filter(Mode::Text, ">3"), &names).expect("kept"), ["a_big_dog"]);
-        assert_eq!(kept(&filter(Mode::Text, ">30"), &names), None);
+        assert_eq!(kept(&filter(Mode::Fzf, ">3"), &names).expect("kept"), ["a_big_dog"]);
+        assert_eq!(kept(&filter(Mode::Fzf, ">30"), &names), None);
     }
 
     #[test]
@@ -344,16 +277,16 @@ mod tests {
             let name = CString::new(name).expect("a name");
             matched(f, &name).iter().map(|&m| if m { '^' } else { '.' }).collect()
         };
-        assert_eq!(marks(&filter(Mode::Text, "ó"), "żółw"), ".^..");
-        assert_eq!(marks(&filter(Mode::Text, "LW"), "żólw"), "..^^");
-        assert_eq!(marks(&filter(Mode::Fuzzy, "żw"), "żółw"), "^..^");
+        assert_eq!(marks(&filter(Mode::Fzf, "'ó"), "żółw"), ".^..");
+        assert_eq!(marks(&filter(Mode::Fzf, "'LW"), "żólw"), "..^^");
+        assert_eq!(marks(&filter(Mode::Fzf, "żw"), "żółw"), "^..^");
         assert_eq!(marks(&filter(Mode::Regex, "w"), "w"), "");
-        assert_eq!(marks(&filter(Mode::Text, "zz"), "abc"), "...");
+        assert_eq!(marks(&filter(Mode::Fzf, "'zz"), "abc"), "...");
     }
 
     #[test]
     fn clearing_and_bringing_back() {
-        let mut f = filter(Mode::Text, "abc");
+        let mut f = filter(Mode::Fzf, "abc");
         f.clear();
         f.clear();
         assert!(f.restore() && f.text == "abc");

@@ -1,0 +1,50 @@
+{
+ "states": [
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                               #####  ######  ####### free  16k loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 drwxr-xr-x              40B  .git/\n 2023-11-14 22:13:20 drwxr-xr-x              80B  docs/\n 2023-11-14 22:13:20 drwxr-xr-x              80B  src/\n 2023-11-14 22:13:20 lrwxr-xr-x                @  todocs/\n 2023-11-14 22:13:20 -rw-r--r--      1        3B  .hidden\n 2023-11-14 22:13:20 -rw-r--r--     1k     6.1KB  Beta.md\n 2023-11-14 22:13:20 -rw-r--r--      2       12B  alpha.txt\n 2023-11-14 22:13:20 lrwxrwxrwx                @  broken@\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  empty\n 2023-11-14 22:13:20 -rw-r--r--      1        1B  file10\n 2023-11-14 22:13:20 -rw-r--r--      1        1B  file2\n 2023-11-14 22:13:20 -rw-r--r--    15k    87.9KB  gamma.c\n 2023-11-14 22:13:20 lrw-r--r--                @  link@\n 2023-11-14 22:13:20 -rwxr-xr-x      7       40B  run.sh*\n 2023-11-14 22:13:20 -rw-r--r--              2KB  żółw.png\n\n\n  directory\n1/15 H Name A-Z 2023-11-14 22:13 drwxr-xr-x 40B\n j/k move   Left back   Right/Enter open   ? help   q quit (+cd)   / filter   h hidden\n l symlinks   d detail   P preview   Space select   a toggle all   m multi   p copy",
+   "None",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                               #####  ######  ####### free  16k loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 drwxr-xr-x              40B  .git/\n 2023-11-14 22:13:20 drwxr-xr-x              80B  docs/\n 2023-11-14 22:13:20 drwxr-xr-x              80B  src/\n 2023-11-14 22:13:20 lrwxr-xr-x                @  todocs/\n 2023-11-14 22:13:20 -rw-r--r--      1        3B  .hidden\n 2023-11-14 22:13:20 -rw-r--r--     1k     6.1KB  Beta.md\n 2023-11-14 22:13:20 -rw-r--r--      2       12B  alpha.txt\n 2023-11-14 22:13:20 lrwxrwxrwx                @  broken@\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  empty\n 2023-11-14 22:13:20 -rw-r--r--      1        1B  file10\n 2023-11-14 22:13:20 -rw-r--r--      1        1B  file2\n 2023-11-14 22:13:20 -rw-r--r--    15k    87.9KB  gamma.c\n 2023-11-14 22:13:20 lrw-r--r--                @  link@\n 2023-11-14 22:13:20 -rwxr-xr-x      7       40B  run.sh*\n 2023-11-14 22:13:20 -rw-r--r--              2KB  żółw.png\n\n\n  directory                                                                             H\n/\n j/k move   Left back   Right/Enter open   ? help   q quit (+cd)   / filter   h hidden\n l symlinks   d detail   P preview   Space select   a toggle all   m multi   p copy",
+   "1 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                #####  ######  ####### free  1k loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 lrwxr-xr-x                @  todocs/\n 2023-11-14 22:13:20 drwxr-xr-x              40B  .git/\n 2023-11-14 22:13:20 -rw-r--r--     1k     6.1KB  Beta.md\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  empty\n 2023-11-14 22:13:20 -rw-r--r--      2       12B  alpha.txt\n\n\n\n\n\n\n\n\n\n\n\n\n  symbolic link to docs                                                                 H\n/t\n\n",
+   "2 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  2 loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 -rw-r--r--      2       12B  alpha.txt\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n  ASCII text                                                                            H\n/tx\n\n",
+   "3 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  2 loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 -rw-r--r--      2       12B  alpha.txt\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n  ASCII text                                                                            H\n/txt\n\n",
+   "4 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  2 loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 -rw-r--r--      2       12B  alpha.txt\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n  ASCII text                                                                            H\n/tx\n\n",
+   "3 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                #####  ######  ####### free  1k loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 lrwxr-xr-x                @  todocs/\n 2023-11-14 22:13:20 drwxr-xr-x              40B  .git/\n 2023-11-14 22:13:20 -rw-r--r--     1k     6.1KB  Beta.md\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  empty\n 2023-11-14 22:13:20 -rw-r--r--      2       12B  alpha.txt\n\n\n\n\n\n\n\n\n\n\n\n\n  symbolic link to docs                                                                 H\n/t\n\n",
+   "2 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                               #####  ######  ####### free  16k loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 drwxr-xr-x              40B  .git/\n 2023-11-14 22:13:20 drwxr-xr-x              80B  docs/\n 2023-11-14 22:13:20 drwxr-xr-x              80B  src/\n 2023-11-14 22:13:20 lrwxr-xr-x                @  todocs/\n 2023-11-14 22:13:20 -rw-r--r--      1        3B  .hidden\n 2023-11-14 22:13:20 -rw-r--r--     1k     6.1KB  Beta.md\n 2023-11-14 22:13:20 -rw-r--r--      2       12B  alpha.txt\n 2023-11-14 22:13:20 lrwxrwxrwx                @  broken@\n 2023-11-14 22:13:20 -rw-r--r--      0        0B  empty\n 2023-11-14 22:13:20 -rw-r--r--      1        1B  file10\n 2023-11-14 22:13:20 -rw-r--r--      1        1B  file2\n 2023-11-14 22:13:20 -rw-r--r--    15k    87.9KB  gamma.c\n 2023-11-14 22:13:20 lrw-r--r--                @  link@\n 2023-11-14 22:13:20 -rwxr-xr-x      7       40B  run.sh*\n 2023-11-14 22:13:20 -rw-r--r--              2KB  żółw.png\n\n\n  directory                                                                             H\n/\n\n",
+   "1 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                               #####  ######  ####### free  16k loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 -rw-r--r--      2       12B  alpha.txt\n 2023-11-14 22:13:20 -rw-r--r--    15k    87.9KB  gamma.c\n 2023-11-14 22:13:20 -rw-r--r--     1k     6.1KB  Beta.md\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n  ASCII text                                                                            H\n/A\n\n",
+   "2 21 shown",
+   "None"
+  ]
+ ],
+ "result": "(None, None, None)"
+}

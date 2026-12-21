@@ -39,18 +39,10 @@ unsafe extern "C" {
     // struct passwd and struct group both begin with the name
     fn getpwuid(uid: u32) -> *const *const c_char;
     fn getgrgid(gid: u32) -> *const *const c_char;
-    fn strcasestr(text: *const c_char, part: *const c_char) -> *const c_char;
     fn towlower(c: u32) -> u32;
     fn regcomp(out: *mut [u64; 32], pattern: *const c_char, flags: c_int) -> c_int;
     fn regexec(pattern: *const [u64; 32], text: *const c_char, matches: usize, out: *mut u8, flags: c_int) -> c_int;
     fn regfree(pattern: *mut [u64; 32]);
-}
-
-/// Where `part` is in `text` when case does not count.
-pub fn find_any_case(text: &CStr, part: &CStr) -> Option<usize> {
-    // SAFETY: both are C strings; what is returned is null or points into `text`.
-    let found = unsafe { strcasestr(text.as_ptr(), part.as_ptr()) };
-    (!found.is_null()).then(|| found as usize - text.as_ptr() as usize)
 }
 
 pub fn lower(c: char) -> char {

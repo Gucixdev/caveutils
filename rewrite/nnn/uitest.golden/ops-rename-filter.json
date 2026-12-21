@@ -1,0 +1,60 @@
+{
+ "states": [
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  5 loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 drwxr-xr-x             100B  a/\n 2023-11-14 22:13:20 drwxr-xr-x              80B  b/\n 2023-11-14 22:13:20 drwxr-xr-x              40B  empty_dir/\n 2023-11-14 22:13:20 dr-xr-xr-x              60B  locked/\n 2023-11-14 22:13:20 -rw-r--r--      1        2B  it's\n 2023-11-14 22:13:20 -rw-r--r--      1        2B  top1\n 2023-11-14 22:13:20 -rw-r--r--      1        3B  top2\n 2023-11-14 22:13:20 -rw-r--r--      1        4B  top3\n 2023-11-14 22:13:20 lrw-r--r--                @  toplink@\n 2023-11-14 22:13:20 -rw-r--r--      1        2B  with space\n\n\n\n\n\n\n\n  directory\n1/10 H Name A-Z 2023-11-14 22:13 drwxr-xr-x 100B\n j/k move   Left back   Right/Enter open   ? help   q quit (+cd)   / filter   h hidden\n l symlinks   d detail   P preview   Space select   a toggle all   m multi   p copy",
+   "None",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  5 loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 drwxr-xr-x             100B  a/\n 2023-11-14 22:13:20 drwxr-xr-x              80B  b/\n 2023-11-14 22:13:20 drwxr-xr-x              40B  empty_dir/\n 2023-11-14 22:13:20 dr-xr-xr-x              60B  locked/\n 2023-11-14 22:13:20 -rw-r--r--      1        2B  it's\n 2023-11-14 22:13:20 -rw-r--r--      1        2B  top1\n 2023-11-14 22:13:20 -rw-r--r--      1        3B  top2\n 2023-11-14 22:13:20 -rw-r--r--      1        4B  top3\n 2023-11-14 22:13:20 lrw-r--r--                @  toplink@\n 2023-11-14 22:13:20 -rw-r--r--      1        2B  with space\n\n\n\n\n\n\n\n  directory                                                                             H\n/\n j/k move   Left back   Right/Enter open   ? help   q quit (+cd)   / filter   h hidden\n l symlinks   d detail   P preview   Space select   a toggle all   m multi   p copy",
+   "1 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  5 loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 drwxr-xr-x              40B  empty_dir/\n 2023-11-14 22:13:20 -rw-r--r--      1        2B  top1\n 2023-11-14 22:13:20 -rw-r--r--      1        3B  top2\n 2023-11-14 22:13:20 -rw-r--r--      1        4B  top3\n 2023-11-14 22:13:20 lrw-r--r--                @  toplink@\n 2023-11-14 22:13:20 -rw-r--r--      1        2B  it's\n 2023-11-14 22:13:20 -rw-r--r--      1        2B  with space\n\n\n\n\n\n\n\n\n\n\n  directory                                                                             H\n/t\n\n",
+   "2 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  3 loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 -rw-r--r--      1        2B  top1\n 2023-11-14 22:13:20 -rw-r--r--      1        3B  top2\n 2023-11-14 22:13:20 -rw-r--r--      1        4B  top3\n 2023-11-14 22:13:20 lrw-r--r--                @  toplink@\n\n\n\n\n\n\n\n\n\n\n\n\n\n  ASCII text                                                                            H\n/to\n\n",
+   "3 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  3 loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 -rw-r--r--      1        2B  top1\n 2023-11-14 22:13:20 -rw-r--r--      1        3B  top2\n 2023-11-14 22:13:20 -rw-r--r--      1        4B  top3\n 2023-11-14 22:13:20 lrw-r--r--                @  toplink@\n\n\n\n\n\n\n\n\n\n\n\n\n\n  ASCII text                                                                            H\n/top\n\n",
+   "4 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  3 loc\n modified            mode         cloc      size  name\n\n>2023-11-14 22:13:20 -rw-r--r--      1        2B  top1\n 2023-11-14 22:13:20 -rw-r--r--      1        3B  top2\n 2023-11-14 22:13:20 -rw-r--r--      1        4B  top3\n 2023-11-14 22:13:20 lrw-r--r--                @  toplink@\n\n\n\n\n\n\n\n\n\n\n\n\n\n  ASCII text\n1/4 H Name A-Z 2023-11-14 22:13 -rw-r--r-- 2B\n j/k move   Left back   Right/Enter open   ? help   q quit (+cd)   / filter   h hidden\n l symlinks   d detail   P preview   Space select   a toggle all   m multi   p copy",
+   "None",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  3 loc\n modified            mode         cloc      size  name\n\n 2023-11-14 22:13:20 -rw-r--r--      1        2B  top1\n>2023-11-14 22:13:20 -rw-r--r--      1        3B  top2\n 2023-11-14 22:13:20 -rw-r--r--      1        4B  top3\n 2023-11-14 22:13:20 lrw-r--r--                @  toplink@\n\n\n\n\n\n\n\n\n\n\n\n\n\n  ASCII text\n2/4 H Name A-Z 2023-11-14 22:13 -rw-r--r-- 3B\n j/k move   Left back   Right/Enter open   ? help   q quit (+cd)   / filter   h hidden\n l symlinks   d detail   P preview   Space select   a toggle all   m multi   p copy",
+   "None",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  3 loc\n modified            mode         cloc      size  name\n\n 2023-11-14 22:13:20 -rw-r--r--      1        2B  top1\n>2023-11-14 22:13:20 -rw-r--r--      1        3B  top2\n 2023-11-14 22:13:20 -rw-r--r--      1        4B  top3\n 2023-11-14 22:13:20 lrw-r--r--                @  toplink@\n\n\n\n\n\n\n\n\n\n\n\n\n\n  ASCII text\ntop2\n j/k move   Left back   Right/Enter open   ? help   q quit (+cd)   / filter   h hidden\n l symlinks   d detail   P preview   Space select   a toggle all   m multi   p copy",
+   "4 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  3 loc\n modified            mode         cloc      size  name\n\n 2023-11-14 22:13:20 -rw-r--r--      1        2B  top1\n>2023-11-14 22:13:20 -rw-r--r--      1        3B  top2\n 2023-11-14 22:13:20 -rw-r--r--      1        4B  top3\n 2023-11-14 22:13:20 lrw-r--r--                @  toplink@\n\n\n\n\n\n\n\n\n\n\n\n\n\n  ASCII text\n\n j/k move   Left back   Right/Enter open   ? help   q quit (+cd)   / filter   h hidden\n l symlinks   d detail   P preview   Space select   a toggle all   m multi   p copy",
+   "0 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  3 loc\n modified            mode         cloc      size  name\n\n 2023-11-14 22:13:20 -rw-r--r--      1        2B  top1\n>2023-11-14 22:13:20 -rw-r--r--      1        3B  top2\n 2023-11-14 22:13:20 -rw-r--r--      1        4B  top3\n 2023-11-14 22:13:20 lrw-r--r--                @  toplink@\n\n\n\n\n\n\n\n\n\n\n\n\n\n  ASCII text\nfiltered\n j/k move   Left back   Right/Enter open   ? help   q quit (+cd)   / filter   h hidden\n l symlinks   d detail   P preview   Space select   a toggle all   m multi   p copy",
+   "8 21 shown",
+   "None"
+  ],
+  [
+   "1 2 3 4 5 6 7 8 ~/tree                                 #####  ######  ####### free  5 loc\n modified            mode         cloc      size  name\n\n 2023-11-14 22:13:20 drwxr-xr-x             100B  a/\n 2023-11-14 22:13:20 drwxr-xr-x              80B  b/\n 2023-11-14 22:13:20 drwxr-xr-x              40B  empty_dir/\n 2023-11-14 22:13:20 dr-xr-xr-x              60B  locked/\n>2023-11-14 22:13:20 -rw-r--r--      1        3B  filtered\n 2023-11-14 22:13:20 -rw-r--r--      1        2B  it's\n 2023-11-14 22:13:20 -rw-r--r--      1        2B  top1\n 2023-11-14 22:13:20 -rw-r--r--      1        4B  top3\n 2023-11-14 22:13:20 lrw-r--r--                @  toplink@\n 2023-11-14 22:13:20 -rw-r--r--      1        2B  with space\n\n\n\n\n\n\n\n  ASCII text\n5/10 H Name A-Z 2023-11-14 22:13 -rw-r--r-- 3B\n j/k move   Left back   Right/Enter open   ? help   q quit (+cd)   / filter   h hidden\n l symlinks   d detail   P preview   Space select   a toggle all   m multi   p copy",
+   "None",
+   "None"
+  ]
+ ],
+ "result": "(None, None, None)"
+}
