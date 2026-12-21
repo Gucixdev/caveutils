@@ -11,6 +11,7 @@ mod keys;
 mod lines;
 mod ops;
 mod preview;
+mod query;
 mod run;
 mod selection;
 mod sys;
@@ -450,18 +451,28 @@ impl App {
         if c != '/' {
             self.filter.text.push(c);
         }
+        // a longer fzf query can keep more (`a | b`, `!a`): it is applied to all that was listed
+        if self.filter.mode == filter::Mode::Fzf {
+            if let Some(prompt) = &self.typing {
+                self.listed = prompt.total;
+            }
+        }
         match self.narrow() {
             None => {
                 if let Some(prompt) = &mut self.typing {
                     prompt.unmatched = true;
                 }
             }
-            Some(0) => {
+            // fzf asks for what is not there yet while it is typed (`type:d` starts as `t`): it may show nothing
+            Some(0) if self.filter.mode != filter::Mode::Fzf => {
                 self.filter.text.pop();
                 self.widen();
             }
             Some(kept) => {
-                let enter = if kept == 1 {
+                // an fzf query is written to the end: Enter opens what is left
+                let enter = if self.filter.mode == filter::Mode::Fzf {
+                    None
+                } else if kept == 1 {
                     Some(0)
                 } else {
                     (c == '/').then(|| self.list().iter().position(|e| e.name_bytes() == self.filter.text.as_bytes())).flatten()

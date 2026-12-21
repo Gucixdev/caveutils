@@ -4,6 +4,7 @@
 use std::ffi::{CStr, CString};
 
 use crate::entry::{self, Entry};
+use crate::query::Query;
 use crate::sys;
 
 /// As many characters as the prompt takes.
@@ -15,6 +16,8 @@ pub enum Mode {
     Text,
     Fuzzy,
     Regex,
+    /// As fzf asks: see `query`.
+    Fzf,
 }
 
 #[derive(Clone, Default)]
@@ -37,6 +40,7 @@ impl Filter {
             Mode::Text => "str",
             Mode::Fuzzy => "fzy",
             Mode::Regex => "reg",
+            Mode::Fzf => "fzf",
         };
         format!("  {mode} [/], {} [:]", if self.exact_case { "noic" } else { "ic" })
     }
@@ -45,7 +49,8 @@ impl Filter {
         self.mode = match self.mode {
             Mode::Text => Mode::Fuzzy,
             Mode::Fuzzy => Mode::Regex,
-            Mode::Regex => Mode::Text,
+            Mode::Regex => Mode::Fzf,
+            Mode::Fzf => Mode::Text,
         };
     }
 
@@ -67,7 +72,7 @@ impl Filter {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Compare {
+pub(crate) enum Compare {
     Over,
     AtLeast,
     Under,
@@ -76,7 +81,7 @@ enum Compare {
 }
 
 impl Compare {
-    fn holds(self, lines: u64, wanted: u64) -> bool {
+    pub(crate) fn holds(self, lines: u64, wanted: u64) -> bool {
         match self {
             Compare::Over => lines > wanted,
             Compare::AtLeast => lines >= wanted,
@@ -88,7 +93,7 @@ impl Compare {
 }
 
 /// A number as `300`, `100k` or `1.5M`.
-fn number(text: &str) -> Option<u64> {
+pub(crate) fn number(text: &str) -> Option<u64> {
     let (digits, multiple) = match text.as_bytes().last()? {
         b'k' | b'K' => (&text[..text.len() - 1], 1000),
         b'm' | b'M' => (&text[..text.len() - 1], 1_000_000),
@@ -109,6 +114,19 @@ fn number(text: &str) -> Option<u64> {
     whole.checked_mul(multiple)?.checked_add(part)
 }
 
+/// The comparison at the start of `text` and what follows it: `>=`, `<=`, `=` (or `==`), `>`, `<`.
+pub(crate) fn operator(text: &str) -> Option<(Compare, &str)> {
+    let operators = [
+        (">=", Compare::AtLeast),
+        ("<=", Compare::AtMost),
+        ("=", Compare::Exactly),
+        (">", Compare::Over),
+        ("<", Compare::Under),
+    ];
+    let (compare, rest) = operators.iter().find_map(|&(sign, c)| text.strip_prefix(sign).map(|r| (c, r)))?;
+    Some((compare, if compare == Compare::Exactly { rest.strip_prefix('=').unwrap_or(rest) } else { rest }))
+}
+
 /// What a filter on the count of lines asks for: None when the text is a filter on names, Some(None) while the number
 /// is still to be typed.
 fn on_lines(text: &str) -> Option<Option<(Compare, u64)>> {
@@ -117,16 +135,7 @@ fn on_lines(text: &str) -> Option<Option<(Compare, u64)>> {
         None if text.starts_with(['>', '<']) => text,
         None => return None,
     };
-    let operators = [
-        (">=", Compare::AtLeast),
-        ("<=", Compare::AtMost),
-        ("=", Compare::Exactly),
-        (">", Compare::Over),
-        ("<", Compare::Under),
-    ];
-    let (compare, rest) = operators.iter().find_map(|&(sign, c)| rest.strip_prefix(sign).map(|r| (c, r))).unwrap_or((Compare::AtLeast, rest));
-    // `==` is `=`
-    let rest = if compare == Compare::Exactly { rest.strip_prefix('=').unwrap_or(rest) } else { rest };
+    let (compare, rest) = operator(rest).unwrap_or((Compare::AtLeast, rest));
     if rest.is_empty() {
         return Some(None);
     }
@@ -138,12 +147,12 @@ fn plain(c: char) -> char {
     if matches!(c, ' ' | '_' | '-') { ' ' } else { c }
 }
 
-fn letters(text: &str, exact_case: bool) -> Vec<char> {
+pub(crate) fn letters(text: &str, exact_case: bool) -> Vec<char> {
     text.chars().map(|c| if exact_case { c } else { sys::lower(c) }).collect()
 }
 
 /// Where the letters of `wanted` are in `name`, in order and each as early as it can be; fewer when not all are there.
-fn places(wanted: &[char], name: &[char]) -> Vec<usize> {
+pub(crate) fn places(wanted: &[char], name: &[char]) -> Vec<usize> {
     let mut found = Vec::with_capacity(wanted.len());
     for (at, &c) in name.iter().enumerate() {
         if wanted.get(found.len()).is_some_and(|&w| plain(w) == plain(c)) {
@@ -154,7 +163,7 @@ fn places(wanted: &[char], name: &[char]) -> Vec<usize> {
 }
 
 /// How good a fuzzy match is; the lower the better. Letters close together, early and at the start of words count.
-fn score(wanted: &[char], name: &[char]) -> u64 {
+pub(crate) fn score(wanted: &[char], name: &[char]) -> u64 {
     let found = places(wanted, name);
     if wanted.is_empty() {
         return 0;
@@ -195,6 +204,8 @@ impl Names {
             Mode::Text => Names::Part(text()?, filter.exact_case),
             Mode::Fuzzy => Names::Letters(letters(&filter.text, filter.exact_case), filter.exact_case),
             Mode::Regex => Names::Pattern(sys::Pattern::new(&text()?, filter.exact_case)?),
+            // asked by `query`, before this is reached
+            Mode::Fzf => return None,
         })
     }
 
@@ -224,6 +235,16 @@ fn gather(entries: &mut [Entry], mut keeps: impl FnMut(&Entry) -> bool) -> usize
 /// Moves what the filter keeps to the front of `entries` and orders it; returns how many. None when the filter cannot be
 /// used yet: a pattern that does not compile, or a count of lines that nothing passes.
 pub fn apply(filter: &Filter, entries: &mut [Entry], mut lines: impl FnMut(&Entry) -> Option<u64>) -> Option<usize> {
+    if filter.mode == Mode::Fzf {
+        let query = Query::new(&filter.text, filter.exact_case, sys::now());
+        let kept = gather(entries, |e| query.keeps(e, &mut lines));
+        entry::sort(&mut entries[..kept]);
+        if query.ranks() {
+            // stable: equals stay in the order of their names
+            entries[..kept].sort_by_cached_key(|e| (!e.enterable, query.score(e)));
+        }
+        return Some(kept);
+    }
     let Some(count) = on_lines(&filter.text) else {
         let names = Names::new(filter)?;
         let kept = gather(entries, |e| names.keeps(&e.name));
@@ -256,6 +277,7 @@ pub fn matched(filter: &Filter, name: &CStr) -> Vec<bool> {
     let mut marks = vec![false; shown.chars().count()];
     match filter.mode {
         Mode::Regex => return Vec::new(),
+        Mode::Fzf => return Query::new(&filter.text, filter.exact_case, 0).marks(shown),
         Mode::Fuzzy => {
             for at in places(&letters(&filter.text, filter.exact_case), &letters(shown, filter.exact_case)) {
                 marks[at] = true;

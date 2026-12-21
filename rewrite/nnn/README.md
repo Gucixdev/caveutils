@@ -20,7 +20,10 @@ key hints; moving (`j` `k`, arrows, `PgUp` `PgDn`, `^D` `^U`, `g` `G`, `^Y`); in
 
 The filter (`/`): a part of the name, letters in order or a regular expression (`/` again switches), with or without
 case (`:`), `>100k`, `<=300`, `cloc=42` on the lines of a file, going into the only directory left, `^L` for the filter
-before. The selection: `Space` `+`, ranges with `m`, `a`, `A`, the size with `S`, the selection file (`NNN_SEL` or
+before. A fourth mode, `fzf` (`/` again, at the empty prompt; `src/query.rs`), asks the way fzf does: terms apart by a space must all
+hold, `a | b` either, a plain term is letters in order, `'x` a part of the name, `^x` its start, `x$` its end, `!x`
+none of that; and the fields `size>4k`, `age<7d` (`s m h d w`), `lines>300`, `type:dir` (`file`, `link`). It never goes
+into the only directory left, and may show nothing while a term is typed; `Enter` opens what is left. The selection: `Space` `+`, ranges with `m`, `a`, `A`, the size with `S`, the selection file (`NNN_SEL` or
 `.selection`), and `Q` printing it.
 
 The everyday file operations, on the hovered file or on the selection: `x` `^X` trash, `X` remove, `p` `^P` copy,

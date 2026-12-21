@@ -13,7 +13,7 @@ broken braces (the fork is 3257 lines away, upstream rewrote `main()`), so the f
    control bytes in names sanitized before measuring the width (`67961dd1`), doubled `/` for relative paths in `/` (`a2c9bf18`).
 3. Settings: `NNN_OPTS` read before the command line, which has the last word (`35295005`): done, `opts-env` of `uitest` is the same as the C version.
 4. Contexts: done (see below), `w` goes back to the context left last. Still open: saved sessions.
-5. fzf instead of the filter and the search; a richer filter.
+5. fzf instead of the filter and the search; a richer filter: the `fzf` mode of the filter is in (`src/query.rs`). Open: make it the one default mode and drop `str` and `fzy` (his word is "instead"), a picker window with a preview.
 6. Rust: the rest of what the C version has that he uses.
 7. The four "Optimization" commits of upstream (`017910ae`, `abfa8b66`, `5b764c8b`, `e22fdb20`, no descriptions): read what they change.
 
