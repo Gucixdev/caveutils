@@ -11,7 +11,7 @@ broken braces (the fork is 3257 lines away, upstream rewrote `main()`), so the f
 1. Security: command injection in listing mode (`e52ac832`: selected paths went through `sed` in a shell). Fixed in the C fork; the Rust version has no listing mode and never used a shell for it.
 2. Crashes and data: unchecked `malloc` (`2e8633da`), history lost and `cfgpath` corrupted after cd on quit (`333fe4de`),
    control bytes in names sanitized before measuring the width (`67961dd1`), doubled `/` for relative paths in `/` (`a2c9bf18`).
-3. Settings: `NNN_OPTS` parsed, the command line first (`35295005`).
+3. Settings: `NNN_OPTS` read before the command line, which has the last word (`35295005`): done, `opts-env` of `uitest` is the same as the C version.
 4. Contexts: done (see below), `w` goes back to the context left last. Still open: saved sessions.
 5. fzf instead of the filter and the search; a richer filter.
 6. Rust: the rest of what the C version has that he uses.

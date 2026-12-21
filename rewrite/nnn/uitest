@@ -187,6 +187,7 @@ S = {
     "toggles": ("plain", [], [["."], ["j"], ["j"], ["."], ["h"], ["h"], ["l"], ["l"], ["d"], ["j"], ["d"], ["C-l"]]),
     "toggle-keeps": ("many", [], [down(40), ["."], ["l"], ["d"], ["d"]]),
     "caption": ("many", [ALIAS], [down(30), ["C"], ["j"], ["C"], ["G"], ["C"], ["C"]]),
+    "opts-env": ("plain", ["$NNN_OPTS=Hi", ALIAS], [["j"]]),
     "caption-env": ("plain", ["$NNN_CAPTION=0", ALIAS], [["C"]]),
     "young": ("plain", [ALIAS], [["C-y"], ["C-y"]]),
     "empty-dirs": ("odd", [], [["Enter"], ["Enter"], ["Left"]]),

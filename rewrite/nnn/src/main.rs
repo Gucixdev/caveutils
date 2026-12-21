@@ -63,7 +63,7 @@ const USAGE: &str = "usage: nnn [-HdiRuV] [path]
   -u  a file operation asks about the selection only when nothing is picked in this run
   -V  version
 This is a port in progress: the list, moving around, the filter, the selection and trash, remove, copy, move and rename (x X p v ^R). NNN_OPENER, NNN_TMPFILE, NNN_COLORS, NNN_FCOLORS, NNN_BAR and
-NNN_CAPTION, NNN_SEL and NNN_TRASH are read as by the C version.";
+NNN_CAPTION, NNN_SEL and NNN_TRASH are read as by the C version. NNN_OPTS holds option letters (Hdiu), the command line comes after it.";
 
 /// Keys of the C version that do nothing here yet.
 const NOT_YET: &str = "?*:;=>0'9BEJTbcfprstuz";
@@ -796,8 +796,16 @@ fn options(arguments: impl Iterator<Item = OsString>) -> Result<Option<Options>,
     Ok(Some(options))
 }
 
+/// `NNN_OPTS` is the option letters without the dash (`Hdiu`). It is read first, so the command line comes after it
+/// and has the last word; `h` and `V` are not options to keep.
+fn env_options(value: &OsStr) -> Option<OsString> {
+    let letters: Vec<u8> = value.as_bytes().iter().copied().filter(|b| b.is_ascii_alphabetic() && !b"hV".contains(b)).collect();
+    (!letters.is_empty()).then(|| OsString::from_vec([b"-", letters.as_slice()].concat()))
+}
+
 fn run() -> Result<ExitCode, String> {
-    let Some(options) = options(std::env::args_os().skip(1))? else { return Ok(ExitCode::SUCCESS) };
+    let from_env = std::env::var_os("NNN_OPTS").and_then(|v| env_options(&v));
+    let Some(options) = options(from_env.into_iter().chain(std::env::args_os().skip(1)))? else { return Ok(ExitCode::SUCCESS) };
     sys::use_locale();
     let text = |name| std::env::var(name).ok();
     // the directory as the shell knows it, with the links it came through
@@ -946,6 +954,17 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nnn_opts_are_letters_before_the_command_line() {
+        let from = |text: &str| env_options(OsStr::new(text));
+        assert_eq!(from("Hdiu"), Some(OsString::from("-Hdiu")));
+        assert_eq!(from("-H d;hV"), Some(OsString::from("-Hd")));
+        assert_eq!(from(""), None);
+        assert_eq!(from("hV"), None);
+        let got = options(from("Hi").into_iter().chain([OsString::from("-R")])).expect("options").expect("not help");
+        assert!(got.shown.hidden && got.file_info && !got.around);
+    }
 
     #[test]
     fn the_line_for_the_shell() {
